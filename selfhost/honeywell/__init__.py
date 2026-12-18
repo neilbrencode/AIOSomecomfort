@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import hashlib
 import logging
 
-from aiohttp.client_exceptions import ClientConnectionError
+from aiohttp.client_exceptions import ClientConnectionError, ClientError
 import aiosomecomfort
 
 from homeassistant.config_entries import ConfigEntry
@@ -32,21 +32,16 @@ _LOGGER = logging.getLogger(__name__)
 # portal's location requests, then check the list in the background.
 STORE_VERSION = 1
 LOCATION_CACHE = f"{DOMAIN}_location_cache"
-# A start from the saved list passes these through, as setup handles them
-# today: a slow or unreachable portal (setup is retried later, from the saved
-# list again), a failed sign-in and rate limiting. A portal discovery would
-# make the same slow requests and more, so it can't help with them.
-SAVED_LIST_PASS_THROUGH = (
-    aiosomecomfort.AuthError,
-    aiosomecomfort.APIRateLimited,
-    aiosomecomfort.ConnectionError,
-    aiosomecomfort.ConnectionTimeout,
-    TimeoutError,
-    ClientConnectionError,
-)
-# Any other failure may mean the saved list is out of date (for example a
-# malformed reply from a thermostat the account no longer has), so the same
-# attempt falls back to a portal discovery.
+# A start from the saved list passes a failed sign-in and rate limiting
+# through, as setup handles them today. A slow or unreachable portal passes
+# through too (setup is retried later, from the saved list again), since a
+# portal discovery would make the same slow requests and more; but only
+# SLOW_PORTAL_RETRIES times in a row, so nothing can retry a stale list
+# forever. Any other failure may mean the saved list is out of date (a
+# thermostat the account no longer has can answer with an error page, a 500
+# or a malformed reply), so the same attempt falls back to a portal discovery.
+SAVED_LIST_PASS_THROUGH = (aiosomecomfort.AuthError, aiosomecomfort.APIRateLimited)
+SLOW_PORTAL_RETRIES = 2
 PLATFORMS = [Platform.CLIMATE, Platform.HUMIDIFIER, Platform.SENSOR, Platform.SWITCH]
 
 MIGRATE_OPTIONS_KEYS = {CONF_COOL_AWAY_TEMPERATURE, CONF_HEAT_AWAY_TEMPERATURE}
@@ -62,7 +57,8 @@ class _LocationCache:
 
     store: Store
     reloads: int = 0
-    pending_save: asyncio.Task | None = None
+    pending_store_op: asyncio.Task | None = None  # a check's save or removal
+    slow_starts: int = 0  # slow-portal failures in a row from the saved list
 
 
 def _new_location_cache(hass: HomeAssistant, entry_id: str) -> _LocationCache:
@@ -124,11 +120,37 @@ async def _async_save(cache: _LocationCache, account: str, entries: list) -> boo
     return True
 
 
-async def _async_wait_pending_save(cache: _LocationCache) -> None:
-    """Let a save from an earlier check finish before reading or removing."""
-    if cache.pending_save is not None:
-        await asyncio.gather(cache.pending_save, return_exceptions=True)
-        cache.pending_save = None
+async def _async_wait_pending_store_op(cache: _LocationCache) -> None:
+    """Let an earlier check's save or removal finish before reading or removing."""
+    if cache.pending_store_op is not None:
+        await asyncio.gather(cache.pending_store_op, return_exceptions=True)
+        cache.pending_store_op = None
+
+
+async def _async_store_op(hass: HomeAssistant, cache: _LocationCache, coro):
+    """Run a check's save or removal so cancelling the check can't interrupt it.
+
+    It goes on holding the store's write lock until done; setup and removal
+    wait for it.
+    """
+    cache.pending_store_op = hass.async_create_task(coro)
+    return await asyncio.shield(cache.pending_store_op)
+
+
+def _slow_portal(ex: BaseException) -> bool:
+    """Whether a failure is the portal being slow or unreachable.
+
+    The library's ConnectionError counts only when it wraps a transport error
+    (from _convert_errors): it also stands for a 500 or a redirect to an error
+    page, which a removed thermostat can cause.
+    """
+    if isinstance(
+        ex, (TimeoutError, aiosomecomfort.ConnectionTimeout, ClientConnectionError)
+    ):
+        return True
+    return isinstance(ex, aiosomecomfort.ConnectionError) and isinstance(
+        ex.__cause__, ClientError
+    )
 
 
 async def _async_remove_saved(cache: _LocationCache) -> None:
@@ -139,7 +161,7 @@ async def _async_remove_saved(cache: _LocationCache) -> None:
 
 
 async def _async_discover_saved(
-    client: aiosomecomfort.AIOSomeComfort, saved: list
+    cache: _LocationCache, client: aiosomecomfort.AIOSomeComfort, saved: list
 ) -> bool:
     """Discover from the saved list; False if the portal should be asked."""
     try:
@@ -147,6 +169,9 @@ async def _async_discover_saved(
     except SAVED_LIST_PASS_THROUGH:
         raise
     except Exception as ex:  # noqa: BLE001 - the portal discovery decides
+        if _slow_portal(ex) and cache.slow_starts < SLOW_PORTAL_RETRIES:
+            cache.slow_starts += 1
+            raise
         _LOGGER.warning(
             "Starting from the saved location list failed (%s); asking the portal",
             type(ex).__name__,
@@ -179,7 +204,7 @@ async def _async_check_locations(
         _LOGGER.warning(
             "Location check got an incomplete answer; next start asks the portal"
         )
-        await _async_remove_saved(cache)
+        await _async_store_op(hass, cache, _async_remove_saved(cache))
         return
     except Exception as ex:  # noqa: BLE001 - keep the saved list on any failure
         _LOGGER.warning(
@@ -192,10 +217,7 @@ async def _async_check_locations(
     if not _has_devices(current):
         _LOGGER.warning("Location check found no thermostats; keeping the saved list")
         return
-    # The save goes on even if this check is cancelled, holding the store's
-    # write lock until it's done; removing the entry waits for it.
-    cache.pending_save = hass.async_create_task(_async_save(cache, account, current))
-    if not await asyncio.shield(cache.pending_save):
+    if not await _async_store_op(hass, cache, _async_save(cache, account, current)):
         return
     if cache.reloads >= 1:
         _LOGGER.warning(
@@ -239,22 +261,22 @@ async def async_setup_entry(
     username = config_entry.data[CONF_USERNAME]
     password = config_entry.data[CONF_PASSWORD]
 
+    cache = _location_cache(hass, config_entry.entry_id)
+    await _async_wait_pending_store_op(cache)  # e.g. a reload during a check
+    account = _account(username)
+    saved = await _async_load_saved(cache, account)
+
     # Always create a new session for Honeywell to prevent cookie injection
     # issues. Even with response_url handling in aiosomecomfort 0.0.33+,
     # cookies can still leak into other integrations when using the shared
     # session. See issue #147395.
-    cache = _location_cache(hass, config_entry.entry_id)
-    await _async_wait_pending_save(cache)  # e.g. a reload while a check saves
-    account = _account(username)
-    saved = await _async_load_saved(cache, account)
-
     session = async_create_clientsession(hass)
     client = aiosomecomfort.AIOSomeComfort(username, password, session=session)
     used_saved = False
     try:
         await client.login()
         if saved is not None:
-            used_saved = await _async_discover_saved(client, saved)
+            used_saved = await _async_discover_saved(cache, client, saved)
         if not used_saved:
             await client.discover(replace=True)
 
@@ -273,6 +295,7 @@ async def async_setup_entry(
         ) from ex
 
     devices = _devices(client)
+    cache.slow_starts = 0  # discovery succeeded
 
     if not used_saved:
         found = client.location_list  # None if the portal's answer was incomplete
@@ -314,7 +337,7 @@ async def async_remove_entry(
     cache = hass.data.get(LOCATION_CACHE, {}).pop(config_entry.entry_id, None)
     if cache is None:
         cache = _new_location_cache(hass, config_entry.entry_id)
-    await _async_wait_pending_save(cache)
+    await _async_wait_pending_store_op(cache)
     await _async_remove_saved(cache)
 
 

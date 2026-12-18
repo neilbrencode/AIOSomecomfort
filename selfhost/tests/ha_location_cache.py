@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
-from aiohttp.client_exceptions import ClientConnectionError
+from aiohttp.client_exceptions import ClientConnectionError, ClientError
 import aiosomecomfort
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -26,6 +26,14 @@ OVERRIDE_SHA256 = os.environ["HONEYWELL_OVERRIDE_SHA256"]
 SAVED = [{"LocationID": 1, "Devices": [{"DeviceID": 1234567, "Name": "device1"}]}]
 OTHER = [{"LocationID": 1, "Devices": [{"DeviceID": 7654321, "Name": "device2"}]}]
 NEWER = [{"LocationID": 1, "Devices": [{"DeviceID": 1111111, "Name": "device3"}]}]
+
+
+def _transport_error() -> aiosomecomfort.ConnectionError:
+    """The library's ConnectionError as _convert_errors raises it for aiohttp errors."""
+    try:
+        raise aiosomecomfort.ConnectionError("Connection Timeout") from ClientError("x")
+    except aiosomecomfort.ConnectionError as ex:
+        return ex
 
 
 def _key(entry: MockConfigEntry) -> str:
@@ -166,6 +174,8 @@ async def test_an_unsupported_store_version_is_a_miss(
     [
         aiosomecomfort.UnexpectedResponse("x"),
         aiosomecomfort.UnauthorizedError("x"),
+        # A 500 or a redirect to an error page: not a slow portal.
+        aiosomecomfort.ConnectionError("Service Unavailable 500."),
         AttributeError("'list' object has no attribute 'get'"),  # a [] reply
         None,  # discovery succeeds, but the thermostat didn't answer with data
     ],
@@ -200,7 +210,7 @@ async def test_a_failed_start_from_the_saved_list_falls_back_once(
     "failure",
     [
         TimeoutError(),
-        aiosomecomfort.ConnectionError("x"),
+        _transport_error(),
         aiosomecomfort.ConnectionTimeout("x"),
         ClientConnectionError("x"),
     ],
@@ -218,6 +228,54 @@ async def test_a_slow_portal_retries_setup_from_the_saved_list(
         {"location_list": SAVED, "replace": True}
     ]
     assert _saved(hass_storage, config_entry)["locations"] == SAVED
+
+
+@patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
+async def test_a_third_slow_start_in_a_row_asks_the_portal(
+    hass: HomeAssistant, config_entry, client, hass_storage
+) -> None:
+    """Two slow-portal retries from the saved list, then a portal discovery."""
+    _store(hass_storage, config_entry, SAVED)
+
+    async def discover(location_list=None, replace=False):
+        if location_list is not None:
+            raise TimeoutError
+
+    client.discover.side_effect = discover
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    for _ in range(2):
+        await hass.config_entries.async_reload(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert [c.kwargs for c in client.discover.await_args_list] == [
+        {"location_list": SAVED, "replace": True},
+        {"location_list": SAVED, "replace": True},
+        {"location_list": SAVED, "replace": True},
+        {"replace": True},
+    ]
+    cache = hass.data[honeywell.LOCATION_CACHE][config_entry.entry_id]
+    assert cache.slow_starts == 0  # reset by the successful setup
+
+
+@patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
+async def test_a_successful_setup_resets_the_slow_start_count(
+    hass: HomeAssistant, config_entry, client, hass_storage
+) -> None:
+    """A slow start, then a good one: the next slow start retries again."""
+    _store(hass_storage, config_entry, SAVED)
+    client.discover.side_effect = [TimeoutError(), None]
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    cache = hass.data[honeywell.LOCATION_CACHE][config_entry.entry_id]
+    assert cache.slow_starts == 1
+    await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert cache.slow_starts == 0
 
 
 @patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
@@ -564,6 +622,38 @@ async def test_a_reload_during_a_save_waits_for_it(
         await hass.config_entries.async_remove(config_entry.entry_id)
         await hass.async_block_till_done(wait_background_tasks=True)
     assert _key(config_entry) not in hass_storage
+
+
+@patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
+async def test_a_reload_during_the_checks_removal_waits_for_it(
+    hass: HomeAssistant, config_entry, client, hass_storage
+) -> None:
+    """An incomplete check's removal finishes before the reloaded setup reads."""
+    _store(hass_storage, config_entry, SAVED)
+    client.get_location_list.side_effect = aiosomecomfort.IncompleteLocationList("x")
+    removing = asyncio.Event()
+    release = asyncio.Event()
+    real_remove = honeywell.Store.async_remove
+
+    async def blocked_remove(store):
+        removing.set()
+        await release.wait()
+        return await real_remove(store)
+
+    with patch.object(honeywell.Store, "async_remove", blocked_remove):
+        config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await asyncio.wait_for(removing.wait(), 5)
+        reload = hass.async_create_task(
+            hass.config_entries.async_reload(config_entry.entry_id)
+        )
+        await asyncio.sleep(0.05)
+        assert not reload.done()  # setup is waiting for the removal
+        release.set()
+        await reload
+        await hass.async_block_till_done(wait_background_tasks=True)
+    # The reloaded setup found no saved list, so it asked the portal.
+    assert client.discover.await_args_list[-1].kwargs == {"replace": True}
 
 
 @patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
