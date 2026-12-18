@@ -121,6 +121,22 @@ class TestNormalizeLocationList(unittest.TestCase):
         self.assertEqual([e["LocationID"] for e in entries], [1, 2])
         self.assertEqual(entries[0]["Devices"][0]["Name"], "New")
 
+    def test_duplicate_devices_keep_the_last_entry_in_the_first_position(self):
+        """Within a location, a duplicate DeviceID keeps the last entry, first slot."""
+        entries, _ = normalize_location_list(
+            [_location(1, _device(10, "Old"), _device(11), _device(10, "New"))]
+        )
+        devices = entries[0]["Devices"]
+        self.assertEqual([d["DeviceID"] for d in devices], [10, 11])
+        self.assertEqual(devices[0]["Name"], "New")
+
+    def test_canonical_order_sorts_devices_too(self):
+        """The same thermostats in a different order compare equal."""
+        a, _ = normalize_location_list([_location(1, _device(11), _device(10))])
+        b, _ = normalize_location_list([_location(1, _device(10), _device(11))])
+        self.assertNotEqual(a, b)
+        self.assertEqual(canonical_location_list(a), canonical_location_list(b))
+
     def test_order_is_kept_and_canonical_order_is_deterministic(self):
         """Entries keep their order; canonical order sorts by type, then ID."""
         entries, _ = normalize_location_list(
@@ -235,6 +251,16 @@ class TestLocationListSnapshot(PortalTestCase):
         await self.within_watchdog(self.client.discover(replace=True))
         self.assertEqual(list(self.client.locations_by_id), [2])
 
+    async def test_a_failed_replacement_keeps_the_previous_locations(self):
+        """replace=True publishes nothing when the call fails."""
+        self.pages = [[_location(1, _device(10)), _location(2, _device(20))]]
+        await self.within_watchdog(self.client.discover())
+        self.page_responses[1] = lambda: web.Response(status=503)
+        with self.assertRaises(SomeComfortConnectionError):
+            await self.within_watchdog(self.client.discover(replace=True))
+        self.assertEqual(sorted(self.client.locations_by_id), [1, 2])
+        self.assertIsNotNone(self.client.default_device)
+
     async def test_a_failed_discovery_leaves_it_unchanged(self):
         """The snapshot is committed only when discover() returns."""
         await self.within_watchdog(self.client.discover())
@@ -322,6 +348,7 @@ class TestDiscoverFromSavedList(PortalTestCase):
         await self.within_watchdog(self.client.discover(location_list=saved))
         self.assertEqual(list(self.client.locations_by_id), [2])
         self.assertEqual(self.requests, [("device", "20"), ("gdata", "20")])
+        self.assertIsNone(self.client.location_list)
 
 
 class TestHasLiveData(PortalTestCase):
@@ -354,6 +381,24 @@ class TestHasLiveData(PortalTestCase):
         self.assertFalse(devices[11].has_live_data)
         self.assertFalse(devices[12].has_live_data)
         self.assertTrue(devices[13].has_live_data)
+
+
+class TestHasLiveDataAfterAFailure(PortalTestCase):
+    """has_live_data describes the last refresh, even one that raised."""
+
+    async def test_a_refresh_that_raises_clears_it(self):
+        """Live, then a 401 on the next refresh: no longer live."""
+        await self.within_watchdog(self.client.discover())
+        device = self.client.default_device
+        self.assertTrue(device.has_live_data)
+
+        async def unauthorized(_device_id):
+            raise UnauthorizedError("401")
+
+        self.client.get_thermostat_data = unauthorized
+        with self.assertRaises(UnauthorizedError):
+            await self.within_watchdog(device.refresh())
+        self.assertFalse(device.has_live_data)
 
 
 class TestGetLocationList(PortalTestCase):

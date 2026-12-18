@@ -430,11 +430,10 @@ class AIOSomeComfort(object):
         With ``location_list`` (entries saved from ``location_list``), build
         the locations from it instead of fetching them: no location request
         is made, and each device still makes its first refresh.  With
-        ``replace``, locations from earlier calls are dropped first;
-        otherwise they are kept, as before.
+        ``replace``, the result replaces locations from earlier calls, and
+        only once the call succeeds; otherwise they are kept, as before.
         """
-        if replace:
-            self._locations = {}
+        locations = {} if replace else self._locations
         if location_list is None:
             raw_locations, complete = await self._fetch_location_pages()
         else:
@@ -451,8 +450,9 @@ class AIOSomeComfort(object):
                 )
                 complete = False
             else:
-                self._locations[location.locationid] = location
+                locations[location.locationid] = location
                 built.append(raw_location)
+        self._locations = locations
         entries, built_complete = normalize_location_list(built)
         self._location_list = entries if complete and built_complete else None
 
