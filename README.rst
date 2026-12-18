@@ -89,3 +89,20 @@ Using
   56.0
   heat
   
+
+Timing logs
+-----------
+
+Each request, and each ``login()`` and ``discover()`` call, logs one line at
+DEBUG on the ``somecomfort.timing`` logger, for example::
+
+  POST /portal/Location/GetLocationListData/ page=2 -> 200 application/json, 0 entries, 32.1 s
+  discover: ok, 1 locations, 1 devices, 0 skipped, 6 requests, 81.3 s
+
+These lines name no account, cookie, response body or device ID, so they are
+safe to share. Other ``somecomfort`` lines are not: some name the account even
+at ERROR. In Home Assistant, turn on only the timing lines with::
+
+  logger:
+    logs:
+      somecomfort.timing: debug

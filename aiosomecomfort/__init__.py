@@ -1,7 +1,10 @@
 from __future__ import annotations
+import asyncio
+import contextvars
 import datetime
 import functools
 import logging
+import time
 import urllib.parse as urllib
 import aiohttp
 from yarl import URL
@@ -10,6 +13,140 @@ from .exceptions import *
 
 
 _LOG = logging.getLogger("somecomfort")
+
+# Timing lines for each request and each login/discover stage, all at DEBUG.
+# They carry no account names, cookies, bodies, device IDs or query strings,
+# so they are safe to share.  Enable them alone with, in Home Assistant:
+#   logger: {logs: {somecomfort.timing: debug}}
+# Share only lines from this logger: the parent "somecomfort" logger's lines
+# can name the account, even at ERROR.
+_TIMING_LOG = logging.getLogger("somecomfort.timing")
+
+# The only paths a timing line may name.  Anything else logs as "<unlisted>".
+_LOG_PATHS = frozenset(
+    {
+        "/portal",
+        "/portal/Account/LogOff",
+        "/portal/Location/GetLocationListData/",
+        "/portal/Device/SubmitControlScreenChanges",
+        "/portal/Device/Menu/Humidifier",
+        "/portal/Device/Menu/Dehumidifier",
+        "/portal/Device/Menu/GetData",
+        "/portal/Device/CheckDataSession/{id}",
+        "/portal/Device/Menu/GetHumData/{id}",
+        "/portal/Device/Menu/GetDehumData/{id}",
+    }
+)
+_LOG_CONTENT_TYPES = frozenset(
+    {"application/json", "text/html", "text/plain", "application/octet-stream"}
+)
+
+# The stage (login or discover) the current task is in, if any.
+_CURRENT_STAGE: contextvars.ContextVar = contextvars.ContextVar(
+    "somecomfort_timing_stage", default=None
+)
+
+
+class _RequestTimer:
+    """Time one request and the processing its caller already does.
+
+    The caller passes the response to ``record()`` once it arrives, and sets
+    ``entries`` for a decoded list.  On exit one line is logged and the
+    current stage's request count goes up, if this task owns the stage.  Exceptions, including
+    cancellation, are logged by type only and always propagate.
+    """
+
+    def __init__(self, method: str, path: str, page: int | None = None) -> None:
+        self._method = method.upper()
+        self._path = path if path in _LOG_PATHS else "<unlisted>"
+        self._page = "" if page is None else f" page={int(page)}"
+        self._start = 0.0
+        self.status: int | None = None
+        self.content_type: str | None = None
+        self.entries: int | None = None
+
+    def __enter__(self):
+        self._start = time.monotonic()
+        return self
+
+    def record(self, resp: aiohttp.ClientResponse) -> None:
+        """Note the response's status and content type for the line."""
+        self.status, self.content_type = resp.status, resp.content_type
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        elapsed = time.monotonic() - self._start
+        stage = _CURRENT_STAGE.get()
+        # A task started inside a stage inherits it; only the owner counts.
+        if stage is not None and stage.task is asyncio.current_task():
+            stage.requests += 1
+        content_type = (
+            self.content_type if self.content_type in _LOG_CONTENT_TYPES else "other"
+        )
+        head = (self._method, self._path, self._page)
+        if exc_type is None:
+            entries = "" if self.entries is None else f", {self.entries} entries"
+            _TIMING_LOG.debug(
+                "%s %s%s -> %s %s%s, %.1f s",
+                *head,
+                self.status,
+                content_type,
+                entries,
+                elapsed,
+            )
+        elif self.status is not None:
+            _TIMING_LOG.debug(
+                "%s %s%s -> %s %s %s after %.1f s",
+                *head,
+                self.status,
+                content_type,
+                exc_type.__name__,
+                elapsed,
+            )
+        else:
+            _TIMING_LOG.debug(
+                "%s %s%s -> %s after %.1f s", *head, exc_type.__name__, elapsed
+            )
+        return False
+
+
+class _StageTimer:
+    """Time one login or discover call and count its own requests.
+
+    Only requests made by the task that opened the stage count, so requests
+    from other tasks (such as Home Assistant polling) are not included.  The
+    summary names the exception raised inside the method, before
+    ``_convert_errors`` turns an aiohttp error into the library's
+    ``ConnectionError``.
+    """
+
+    def __init__(self, name: str, **counts: int) -> None:
+        self._name = name
+        self._start = 0.0
+        self._token = None
+        self.counts = counts
+        self.requests = 0
+        self.task = None
+
+    def __enter__(self):
+        self.task = asyncio.current_task()
+        self._token = _CURRENT_STAGE.set(self)
+        self._start = time.monotonic()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        elapsed = time.monotonic() - self._start
+        _CURRENT_STAGE.reset(self._token)
+        counts = "".join(f"{value} {key}, " for key, value in self.counts.items())
+        _TIMING_LOG.debug(
+            "%s: %s, %s%d requests, %.1f s",
+            self._name,
+            "ok" if exc_type is None else exc_type.__name__,
+            counts,
+            self.requests,
+            elapsed,
+        )
+        return False
+
 
 AUTH_COOKIE = ".ASPXAUTH_TRUEHOME"
 DOMAIN = "mytotalconnectcomfort.com"
@@ -93,121 +230,145 @@ class AIOSomeComfort(object):
     @_convert_errors
     async def login(self) -> None:
         """Login to Honeywell API."""
-        url = URL(f"{self._baseurl}/portal")
-        # Credentials are sent in the POST body (application/x-www-form-urlencoded)
-        # so they never appear in the URL, access logs, proxy logs, or TraceConfig
-        # hooks.  urllib.urlencode is used directly so that special characters such
-        # as "@" in the username are encoded as "%40" — the encoding the API
-        # requires.  aiohttp's built-in params= keyword does not produce that
-        # encoding, which is why we build the body string ourselves.
-        body_params = {
-            "timeOffset": "480",
-            "UserName": self._username,
-            "Password": self._password,
-            "RememberMe": "false",
-        }
-        self._headers["Content-Type"] = "application/x-www-form-urlencoded"
-        body = urllib.urlencode(body_params)
+        with _StageTimer("login"):
+            url = URL(f"{self._baseurl}/portal")
+            # Credentials are sent in the POST body (application/x-www-form-urlencoded)
+            # so they never appear in the URL, access logs, proxy logs, or TraceConfig
+            # hooks.  urllib.urlencode is used directly so that special characters such
+            # as "@" in the username are encoded as "%40" — the encoding the API
+            # requires.  aiohttp's built-in params= keyword does not produce that
+            # encoding, which is why we build the body string ourselves.
+            body_params = {
+                "timeOffset": "480",
+                "UserName": self._username,
+                "Password": self._password,
+                "RememberMe": "false",
+            }
+            self._headers["Content-Type"] = "application/x-www-form-urlencoded"
+            body = urllib.urlencode(body_params)
 
-        if self._next_login > datetime.datetime.now(datetime.timezone.utc):
-            raise APIRateLimited(f"Rate limit on login: Waiting {MIN_LOGIN_TIME}")
+            if self._next_login > datetime.datetime.now(datetime.timezone.utc):
+                raise APIRateLimited(f"Rate limit on login: Waiting {MIN_LOGIN_TIME}")
 
-        resp = await self._session.post(
-            url, data=body, timeout=self._timeout, headers=self._headers
-        )
-        _LOG.debug("Login Response %s", await resp.text())
-        # The TRUEHOME cookie is malformed in some way - need to clear the expiration to make it work with AIOhttp
-        self._update_auth_cookie(resp)
+            with _RequestTimer("POST", url.path) as timer:
+                resp = await self._session.post(
+                    url, data=body, timeout=self._timeout, headers=self._headers
+                )
+                timer.record(resp)
+                _LOG.debug("Login Response %s", await resp.text())
+                # The TRUEHOME cookie is malformed in some way - need to clear the expiration to make it work with AIOhttp
+                self._update_auth_cookie(resp)
 
-        if resp.status == 401:
-            # This never seems to happen currently, but
-            # I'll leave it here in case they start doing the
-            # right thing.
-            _LOG.error("Login as %s failed", self._username)
-            self._set_null_count()
+                if resp.status == 401:
+                    # This never seems to happen currently, but
+                    # I'll leave it here in case they start doing the
+                    # right thing.
+                    _LOG.error("Login as %s failed", self._username)
+                    self._set_null_count()
 
-            raise AuthError(f"Login as %s failed {self._username}")
+                    raise AuthError(f"Login as %s failed {self._username}")
 
-        elif resp.status != 200:
-            _LOG.error("Connection error %s", resp.status)
-            raise ConnectionError(f"Connection error {resp.status}")
+                elif resp.status != 200:
+                    _LOG.error("Connection error %s", resp.status)
+                    raise ConnectionError(f"Connection error {resp.status}")
 
-        self._headers["Content-Type"] = "application/json"
-        resp2: aiohttp.ClientResponse = await self._session.get(
-            f"{self._baseurl}/portal", timeout=self._timeout, headers=self._headers
-        )  # this should redirect if we're logged in
+            self._headers["Content-Type"] = "application/json"
+            with _RequestTimer("GET", url.path) as timer:
+                resp2: aiohttp.ClientResponse = await self._session.get(
+                    f"{self._baseurl}/portal",
+                    timeout=self._timeout,
+                    headers=self._headers,
+                )  # this should redirect if we're logged in
+                timer.record(resp2)
 
-        # if we get null cookies for this, the login has failed.
-        if AUTH_COOKIE in resp2.cookies and resp2.cookies[AUTH_COOKIE].value == "":
-            _LOG.error("Login null cookie - site may be down")
-            self._set_null_count()
+                # if we get null cookies for this, the login has failed.
+                if (
+                    AUTH_COOKIE in resp2.cookies
+                    and resp2.cookies[AUTH_COOKIE].value == ""
+                ):
+                    _LOG.error("Login null cookie - site may be down")
+                    self._set_null_count()
 
-            raise AuthError(f"Null cookie connection error {resp2.status}")
+                    raise AuthError(f"Null cookie connection error {resp2.status}")
 
-        if resp2.status == 401:
-            _LOG.error(
-                "Login as %s failed - Unauthorized %s",
-                self._username,
-                resp2.status,
-            )
+                if resp2.status == 401:
+                    _LOG.error(
+                        "Login as %s failed - Unauthorized %s",
+                        self._username,
+                        resp2.status,
+                    )
 
-            self._set_null_count()
+                    self._set_null_count()
 
-            raise AuthError(
-                f"Login as %s failed - Unauthorized {self._username}, {resp2.status}"
-            )
+                    raise AuthError(
+                        f"Login as %s failed - Unauthorized {self._username}, {resp2.status}"
+                    )
 
-        if resp2.status != 200:
-            _LOG.error("Connection error %s", resp2.status)
-            raise ConnectionError(f"Connection error {resp2.status}")
+                if resp2.status != 200:
+                    _LOG.error("Connection error %s", resp2.status)
+                    raise ConnectionError(f"Connection error {resp2.status}")
 
     @_convert_errors
     async def logoff(self) -> None:
         """Login to Honeywell API."""
         url = f"{self._baseurl}/portal/Account/LogOff"
-        resp = await self._session.post(
-            url, timeout=self._timeout, headers=self._headers
-        )
-        _LOG.debug("LogOff Response %s", await resp.text())
+        with _RequestTimer("POST", URL(url).path) as timer:
+            resp = await self._session.post(
+                url, timeout=self._timeout, headers=self._headers
+            )
+            timer.record(resp)
+            _LOG.debug("LogOff Response %s", await resp.text())
 
     async def _request_json(self, method: str, *args, **kwargs) -> str | None:
-        if "timeout" not in kwargs:
-            kwargs["timeout"] = self._timeout
-        kwargs["headers"] = self._headers
-        resp: aiohttp.ClientResponse = await getattr(self._session, method)(
-            *args, **kwargs
-        )
+        """Send a request and decode its JSON reply.
 
-        # Check again for the deformed cookie
-        # API sends a null cookie if really want it to expire
-        self._update_auth_cookie(resp)
+        ``log_path`` names the request in the timing line; it must be one of
+        ``_LOG_PATHS``.  Without it the URL's path is used if it is listed.
+        """
+        log_path = kwargs.pop("log_path", None) or URL(args[0]).path
+        with _RequestTimer(method, log_path) as timer:
+            if "timeout" not in kwargs:
+                kwargs["timeout"] = self._timeout
+            kwargs["headers"] = self._headers
+            resp: aiohttp.ClientResponse = await getattr(self._session, method)(
+                *args, **kwargs
+            )
+            timer.record(resp)
 
-        req = args[0].replace(self._baseurl, "")
-        _LOG.debug("request json response %s with payload %s", resp, await resp.text())
-        if resp.status == 200 and (
-            resp.content_type in ["application/json", "application/octet-stream"]
-        ):
-            self._null_cookie_count = 0
-            if resp.content_type == "application/json":
-                return await resp.json()
-            return resp
+            # Check again for the deformed cookie
+            # API sends a null cookie if really want it to expire
+            self._update_auth_cookie(resp)
 
-        if resp.status == 401:
-            _LOG.error("401 Error at update (Key expired?).")
-            raise UnauthorizedError("401 Error at update (Key Expired?).")
+            req = args[0].replace(self._baseurl, "")
+            _LOG.debug(
+                "request json response %s with payload %s", resp, await resp.text()
+            )
+            if resp.status == 200 and (
+                resp.content_type in ["application/json", "application/octet-stream"]
+            ):
+                self._null_cookie_count = 0
+                if resp.content_type == "application/json":
+                    return await resp.json()
+                return resp
 
-        if resp.status == 403:
-            _LOG.error("403 Error at update (Key expired?).")
-            raise UnauthorizedError("403 Error at update (Key Expired?).")
+            if resp.status == 401:
+                _LOG.error("401 Error at update (Key expired?).")
+                raise UnauthorizedError("401 Error at update (Key Expired?).")
 
-        if resp.status in [500, 502, 503] or len(resp.history) > 0:
-            _LOG.error("Service Unavailable %s, %s.", resp.status, resp.history)
-            raise ConnectionError(f"Service Unavailable {resp.status}.")
+            if resp.status == 403:
+                _LOG.error("403 Error at update (Key expired?).")
+                raise UnauthorizedError("403 Error at update (Key Expired?).")
 
-        # Some other non 200 status or 200 but not json.
-        _LOG.info("API returned %s from %s request", resp.status, req)
-        _LOG.debug("request json response %s with payload %s", resp, await resp.text())
-        raise UnexpectedResponse(f"API returned {resp.status}, {req}")
+            if resp.status in [500, 502, 503] or len(resp.history) > 0:
+                _LOG.error("Service Unavailable %s, %s.", resp.status, resp.history)
+                raise ConnectionError(f"Service Unavailable {resp.status}.")
+
+            # Some other non 200 status or 200 but not json.
+            _LOG.info("API returned %s from %s request", resp.status, req)
+            _LOG.debug(
+                "request json response %s with payload %s", resp, await resp.text()
+            )
+            raise UnexpectedResponse(f"API returned {resp.status}, {req}")
 
     async def _get_json(self, *args, **kwargs) -> str | None:
         return await self._request_json("get", *args, **kwargs)
@@ -218,39 +379,49 @@ class AIOSomeComfort(object):
     async def _get_locations(self) -> list:
         json_responses: list = []
         url = f"{self._baseurl}/portal/Location/GetLocationListData/"
+        log_path = URL(url).path
         for page in range(1, 5):  # pages 1 - 4
-            params = {"page": page, "filter": ""}
-            resp = await self._session.post(url, params=params, headers=self._headers)
-            self._update_auth_cookie(resp)
-
-            if resp.status == 401:
-                _LOG.error("401 Error fetching locations (session expired?).")
-                raise UnauthorizedError(
-                    "401 Error fetching locations (session expired?)."
+            with _RequestTimer("POST", log_path, page) as timer:
+                params = {"page": page, "filter": ""}
+                resp = await self._session.post(
+                    url, params=params, headers=self._headers
                 )
+                timer.record(resp)
+                self._update_auth_cookie(resp)
 
-            if resp.status == 403:
-                _LOG.error("403 Error fetching locations (access denied).")
-                raise UnauthorizedError("403 Error fetching locations (access denied).")
+                if resp.status == 401:
+                    _LOG.error("401 Error fetching locations (session expired?).")
+                    raise UnauthorizedError(
+                        "401 Error fetching locations (session expired?)."
+                    )
 
-            if resp.status in [500, 502, 503] or len(resp.history) > 0:
-                _LOG.error(
-                    "Service unavailable fetching locations %s, %s.",
-                    resp.status,
-                    resp.history,
-                )
-                raise ConnectionError(
-                    f"Service unavailable fetching locations {resp.status}."
-                )
+                if resp.status == 403:
+                    _LOG.error("403 Error fetching locations (access denied).")
+                    raise UnauthorizedError(
+                        "403 Error fetching locations (access denied)."
+                    )
 
-            if resp.status != 200:
-                _LOG.error("Unexpected status fetching locations: %s.", resp.status)
-                raise UnexpectedResponse(
-                    f"Unexpected status fetching locations: {resp.status}."
-                )
+                if resp.status in [500, 502, 503] or len(resp.history) > 0:
+                    _LOG.error(
+                        "Service unavailable fetching locations %s, %s.",
+                        resp.status,
+                        resp.history,
+                    )
+                    raise ConnectionError(
+                        f"Service unavailable fetching locations {resp.status}."
+                    )
 
-            if resp.content_type == "application/json":
-                json_responses.extend(await resp.json())
+                if resp.status != 200:
+                    _LOG.error("Unexpected status fetching locations: %s.", resp.status)
+                    raise UnexpectedResponse(
+                        f"Unexpected status fetching locations: {resp.status}."
+                    )
+
+                if resp.content_type == "application/json":
+                    page_locations = await resp.json()
+                    if isinstance(page_locations, list):
+                        timer.entries = len(page_locations)
+                    json_responses.extend(page_locations)
 
         if len(json_responses) > 0:
             return json_responses
@@ -265,17 +436,23 @@ class AIOSomeComfort(object):
         """Get thermostat data from API"""
         url = f"{self._baseurl}/portal/Device/CheckDataSession/{thermostat_id}?_={self._counter}"
         self._counter += 1
-        return await self._get_json(url)
+        return await self._get_json(
+            url, log_path="/portal/Device/CheckDataSession/{id}"
+        )
 
     async def get_humidifier_data(self, thermostat_id: str) -> str:
         """Get thermostat data from API"""
         url = f"{self._baseurl}/portal/Device/Menu/GetHumData/{thermostat_id}"
-        return await self._post_json(url)
+        return await self._post_json(
+            url, log_path="/portal/Device/Menu/GetHumData/{id}"
+        )
 
     async def get_dehumidifier_data(self, thermostat_id: str) -> str:
         """Get thermostat data from API"""
         url = f"{self._baseurl}/portal/Device/Menu/GetDehumData/{thermostat_id}"
-        return await self._post_json(url)
+        return await self._post_json(
+            url, log_path="/portal/Device/Menu/GetDehumData/{id}"
+        )
 
     async def set_thermostat_settings(
         self, thermostat_id: str, settings: dict[str, str]
@@ -304,19 +481,25 @@ class AIOSomeComfort(object):
     @_convert_errors
     async def discover(self) -> None:
         """Discover devices on the account."""
-        raw_locations = await self._get_locations()
-        if raw_locations is not None:
-            for raw_location in raw_locations:
-                try:
-                    location = await Location.from_api_response(self, raw_location)
-                except KeyError as ex:
-                    _LOG.exception(
-                        "Failed to process location `%s`: missing %s element",
-                        raw_location.get("LocationID", "unknown"),
-                        ex.args[0],
-                    )
-                else:
-                    self._locations[location.locationid] = location
+        with _StageTimer("discover", locations=0, devices=0, skipped=0) as stage:
+            raw_locations = await self._get_locations()
+            found = {}  # devices per distinct location found by this call
+            if raw_locations is not None:
+                for raw_location in raw_locations:
+                    try:
+                        location = await Location.from_api_response(self, raw_location)
+                    except KeyError as ex:
+                        _LOG.exception(
+                            "Failed to process location `%s`: missing %s element",
+                            raw_location.get("LocationID", "unknown"),
+                            ex.args[0],
+                        )
+                        stage.counts["skipped"] += 1
+                    else:
+                        self._locations[location.locationid] = location
+                        found[location.locationid] = len(location.devices_by_id)
+                        stage.counts["locations"] = len(found)
+                        stage.counts["devices"] = sum(found.values())
 
     @property
     def locations_by_id(self) -> dict:
