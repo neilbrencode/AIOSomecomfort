@@ -9,6 +9,7 @@ import importlib.metadata
 import os
 from pathlib import Path
 import shutil
+import sys
 from unittest.mock import patch
 
 from aiohttp import web
@@ -160,6 +161,10 @@ async def test_cold_start_then_saved_list_then_fallback(
     assert entry.state is ConfigEntryState.LOADED
     assert sorted(entry.runtime_data.devices) == [1001, 2002]
     assert [r for r in portal.log if r[0] == "page"] == [("page", 1), ("page", 2)]
+    # Build D's values, from the custom integration that actually loaded.
+    custom_climate = sys.modules["custom_components.honeywell.climate"]
+    assert custom_climate.SCAN_INTERVAL.total_seconds() == 90
+    assert entry.runtime_data.client._timeout == 60
 
     # 2. Reload: from the saved list; the only page requests are the check's.
     portal.log.clear()

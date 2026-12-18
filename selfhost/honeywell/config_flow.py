@@ -22,6 +22,7 @@ from .const import (
     DEFAULT_COOL_AWAY_TEMPERATURE,
     DEFAULT_HEAT_AWAY_TEMPERATURE,
     DOMAIN,
+    REQUEST_TIMEOUT,
 )
 
 REAUTH_SCHEMA = probatio.Schema(
@@ -120,6 +121,7 @@ class HoneywellConfigFlow(ConfigFlow, domain=DOMAIN):
         client = aiosomecomfort.AIOSomeComfort(
             kwargs[CONF_USERNAME],
             kwargs[CONF_PASSWORD],
+            timeout=REQUEST_TIMEOUT,
             session=async_create_clientsession(self.hass),
         )
 

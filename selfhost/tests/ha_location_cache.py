@@ -22,7 +22,10 @@ from homeassistant.components import honeywell
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
-OVERRIDE_SHA256 = os.environ["HONEYWELL_OVERRIDE_SHA256"]
+# "name=sha256;" for each file run-ha-tests.sh copied over the built-in one.
+OVERLAY_SHA256 = dict(
+    item.split("=", 1) for item in os.environ["OVERLAY_SHA256"].split(";") if item
+)
 SAVED = [{"LocationID": 1, "Devices": [{"DeviceID": 1234567, "Name": "device1"}]}]
 OTHER = [{"LocationID": 1, "Devices": [{"DeviceID": 7654321, "Name": "device2"}]}]
 NEWER = [{"LocationID": 1, "Devices": [{"DeviceID": 1111111, "Name": "device3"}]}]
@@ -58,9 +61,17 @@ def _saved(hass_storage, entry):
 
 
 def test_preconditions() -> None:
-    """The override and build C are what's under test."""
-    loaded = Path(honeywell.__file__).read_bytes()
-    assert hashlib.sha256(loaded).hexdigest() == OVERRIDE_SHA256
+    """Every overlaid file, and build C's library, are what's under test."""
+    folder = Path(honeywell.__file__).parent
+    assert sorted(OVERLAY_SHA256) == [
+        "__init__.py",
+        "climate.py",
+        "config_flow.py",
+        "const.py",
+    ]
+    for name, expected in OVERLAY_SHA256.items():
+        actual = hashlib.sha256((folder / name).read_bytes()).hexdigest()
+        assert actual == expected, name
     assert importlib.metadata.version("AIOSomecomfort") == "0.0.39+buildc"
 
 

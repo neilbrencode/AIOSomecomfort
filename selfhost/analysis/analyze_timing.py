@@ -1,0 +1,240 @@
+"""Analyse build D's timing lines against the thresholds in fork issue #5's plan.
+
+Input: Home Assistant log lines (only these are used):
+
+- ``[somecomfort.timing]`` request and stage lines;
+- ``[custom_components.honeywell.timing]`` climate update lines;
+- the late-update warning, "Updating honeywell climate took longer than the
+  scheduled update interval".
+
+Optionally, a JSON file of recorded states for ``climate.downstairs_2``: a
+list of ``{"state": ..., "last_changed": ISO time}``, from the REST history
+API, states and times only.
+
+Rules, as the plan fixes them:
+
+- Requests are ``CheckDataSession`` lines. One inside a stage's time window
+  (a login, discover or check stage, from its summary's end time minus its
+  elapsed time) belongs to that stage, not to polling, and so does one inside
+  a re-login update's window.
+- Each ``climate update`` line with ``relogin no`` is matched to the single
+  polling request that ended within 0.2 s of it. Re-login updates, and
+  updates with no single match, are counted apart and kept out of the
+  recovery figures.
+- On the printed one-decimal values: over 30 s means 30.1 or more;
+  recovered by 45 s means a success at 45.0 or under; by 60 s, 60.0 or
+  under; a success printed above 60.0 (rounding) counts as by 60 s; a
+  timeout is always cut off.
+- The denominator is every polling request at 30.1 s or more, timeouts
+  included. It is used for both the 100-request stopping rule and the
+  percentages.
+- Usable recovery needs the matched update to be ``live``; transport
+  recovery needs only a 200.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import itertools
+import json
+import re
+import sys
+from dataclasses import dataclass, field
+
+LINE = re.compile(
+    r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+) \w+ \([^)]*\) \[([^\]]+)\] (.*)$"
+)
+REQUEST = re.compile(
+    r"GET /portal/Device/CheckDataSession/\{id\} -> "
+    r"(?:(\d{3}) [^,]+(?:, \d+ entries)?, (\d+\.\d) s|(\w+) after (\d+\.\d) s|"
+    r"(\d{3}) \S+ (\w+) after (\d+\.\d) s)$"
+)
+STAGE = re.compile(
+    r"^(login|discover|discover \(saved list\)|check locations): (\w+),.* (\d+\.\d) s$"
+)
+UPDATE = re.compile(r"^climate update: (.+), relogin (yes|no), (\d+\.\d) s$")
+LATE = "took longer than the scheduled update interval"
+MATCH_WINDOW = 0.2
+MAX_GAP = 360.0
+
+
+def _time(text: str) -> dt.datetime:
+    return dt.datetime.fromisoformat(text)
+
+
+@dataclass
+class Request:
+    end: dt.datetime
+    seconds: float
+    outcome: str  # "200", a status such as "401", or an exception type
+    stage: str | None = None
+
+
+@dataclass
+class Update:
+    end: dt.datetime
+    seconds: float
+    outcome: str
+    relogin: bool
+    request: Request | None = None
+
+
+@dataclass
+class Report:
+    requests: list[Request] = field(default_factory=list)
+    updates: list[Update] = field(default_factory=list)
+    stages: list[tuple[dt.datetime, str, str, float]] = field(default_factory=list)
+    late: int = 0
+    unavailable: list[tuple[dt.datetime, dt.datetime | None]] = field(
+        default_factory=list
+    )
+
+
+def parse(lines, history=None) -> Report:
+    report = Report()
+    for raw in lines:
+        m = LINE.match(raw.rstrip("\n"))
+        if not m:
+            continue
+        when, logger, message = _time(m.group(1)), m.group(2), m.group(3)
+        if LATE in message:
+            report.late += 1
+        elif logger == "somecomfort.timing":
+            r = REQUEST.search(message)
+            if r:
+                if r.group(1):
+                    report.requests.append(Request(when, float(r.group(2)), r.group(1)))
+                elif r.group(3):
+                    report.requests.append(Request(when, float(r.group(4)), r.group(3)))
+                else:
+                    report.requests.append(Request(when, float(r.group(7)), r.group(5)))
+                continue
+            s = STAGE.match(message)
+            if s:
+                report.stages.append((when, s.group(1), s.group(2), float(s.group(3))))
+        elif logger.endswith("honeywell.timing"):
+            u = UPDATE.match(message)
+            if u:
+                report.updates.append(
+                    Update(when, float(u.group(3)), u.group(1), u.group(2) == "yes")
+                )
+    for end, name, _, seconds in report.stages:
+        start = end - dt.timedelta(seconds=seconds)
+        for request in report.requests:
+            if request.stage is None and start <= request.end <= end:
+                request.stage = name
+    for update in report.updates:
+        if update.relogin:
+            # Every request in a re-login update (its login and its second
+            # refresh) belongs to the re-login, not to polling.
+            start = update.end - dt.timedelta(seconds=update.seconds)
+            for request in report.requests:
+                if request.stage is None and start <= request.end <= update.end:
+                    request.stage = "relogin"
+    for update in report.updates:
+        if update.relogin:
+            continue
+        candidates = [
+            r
+            for r in report.requests
+            if r.stage is None
+            and abs((r.end - update.end).total_seconds()) <= MATCH_WINDOW
+        ]
+        if len(candidates) == 1:
+            update.request = candidates[0]
+    if history:
+        down = None
+        for state in sorted(history, key=lambda s: s["last_changed"]):
+            when = _time(state["last_changed"])
+            if state["state"] == "unavailable" and down is None:
+                down = when
+            elif state["state"] != "unavailable" and down is not None:
+                report.unavailable.append((down, when))
+                down = None
+        if down is not None:
+            report.unavailable.append((down, None))
+    return report
+
+
+def summarize(report: Report) -> dict:
+    polling = [r for r in report.requests if r.stage is None]
+    denominator = [r for r in polling if r.seconds >= 30.1]
+    live_requests = {
+        id(u.request) for u in report.updates if u.request and u.outcome == "live"
+    }
+
+    def recovered(limit: float, usable: bool) -> int:
+        return sum(
+            1
+            for r in denominator
+            if r.outcome == "200"
+            and (r.seconds <= limit or limit == 60.0)
+            and (not usable or id(r) in live_requests)
+        )
+
+    cut_off = sum(1 for r in denominator if r.outcome == "TimeoutError")
+    other = sum(1 for r in polling if r.outcome not in ("200", "TimeoutError"))
+    n = len(denominator)
+    live_times = sorted(u.end for u in report.updates if u.outcome == "live")
+    gaps = [(b - a).total_seconds() for a, b in itertools.pairwise(live_times)]
+    outcomes: dict[str, int] = {}
+    for u in report.updates:
+        outcomes[u.outcome] = outcomes.get(u.outcome, 0) + 1
+    live_share = (
+        outcomes.get("live", 0) / len(report.updates) if report.updates else 0.0
+    )
+    usable_45, usable_60 = recovered(45.0, True), recovered(60.0, True)
+    summary = {
+        "polling requests": len(polling),
+        "polling requests under 30 s": len(polling) - n,
+        "denominator (30.1 s or more, timeouts included)": n,
+        "recovered by 45 s, usable": usable_45,
+        "recovered by 60 s, usable": usable_60,
+        "recovered by 45 s, transport": recovered(45.0, False),
+        "recovered by 60 s, transport": recovered(60.0, False),
+        "cut off at 60 s": cut_off,
+        "other request failures": other,
+        "startup or stage requests": len(report.requests) - len(polling),
+        "updates by outcome": outcomes,
+        "updates with a re-login": sum(1 for u in report.updates if u.relogin),
+        "updates without a single matched request": sum(
+            1 for u in report.updates if not u.relogin and u.request is None
+        ),
+        "late-update warnings (skipped polls, inferred)": report.late,
+        "longest gap between usable replies (s)": max(gaps, default=0.0),
+        "gaps over 6 minutes": sum(1 for g in gaps if g > MAX_GAP),
+        "unavailable periods": len(report.unavailable),
+        "stages": [
+            (name, outcome, seconds) for _, name, outcome, seconds in report.stages
+        ],
+    }
+    if n < 100:
+        verdict = "inconclusive: fewer than 100 requests took 30.1 s or more"
+    else:
+        works = (
+            usable_60 >= 0.9 * n
+            and live_share >= 0.95
+            and summary["gaps over 6 minutes"] == 0
+            and not report.unavailable
+        )
+        verdict = "60/90 works" if works else "60/90 does not meet the thresholds"
+        if usable_45 >= 0.9 * n:
+            verdict += "; 45 s would be enough"
+    summary["verdict"] = verdict
+    return summary
+
+
+def main(argv: list[str]) -> int:
+    with open(argv[1], encoding="utf-8", errors="replace") as f:
+        lines = f.readlines()
+    history = None
+    if len(argv) > 2:
+        with open(argv[2], encoding="utf-8") as f:
+            history = json.load(f)
+    for key, value in summarize(parse(lines, history)).items():
+        print(f"{key}: {value}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

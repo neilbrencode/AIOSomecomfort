@@ -1,6 +1,8 @@
 """Support for Honeywell (US) Total Connect Comfort climate systems."""
 
 import datetime as dt
+import logging
+import time
 from typing import TYPE_CHECKING, Any, override
 
 from aiohttp import ClientConnectionError
@@ -39,7 +41,17 @@ from homeassistant.helpers.temperature import display_temp
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from . import HoneywellConfigEntry, HoneywellData
-from .const import CONF_COOL_AWAY_TEMPERATURE, CONF_HEAT_AWAY_TEMPERATURE, DOMAIN, RETRY
+from .const import (
+    CONF_COOL_AWAY_TEMPERATURE,
+    CONF_HEAT_AWAY_TEMPERATURE,
+    DOMAIN,
+    POLL_INTERVAL,
+    RETRY,
+)
+
+# One line per climate update (fork issue #5): the outcome, whether it
+# re-logged in, and how long it took. No IDs, names or messages.
+_TIMING_LOG = logging.getLogger(f"{__package__}.timing")
 
 MODE_PERMANENT_HOLD = 2
 MODE_TEMPORARY_HOLD = 1
@@ -85,7 +97,7 @@ HW_FAN_MODE_TO_HA = {
     "follow schedule": FAN_AUTO,
 }
 
-SCAN_INTERVAL = dt.timedelta(seconds=30)
+SCAN_INTERVAL = dt.timedelta(seconds=POLL_INTERVAL)
 
 
 async def async_setup_entry(
@@ -601,9 +613,30 @@ class HoneywellUSThermostat(ClimateEntity):
             await self._turn_away_mode_off()
 
     async def async_update(self) -> None:
+        """Get the latest state from the service, and log one timing line."""
+        start = time.monotonic()
+        update = {"outcome": None, "relogin": False}
+        try:
+            await self._async_update(update)
+        except BaseException as ex:
+            update["outcome"] = type(ex).__name__
+            raise
+        finally:
+            outcome = update["outcome"] or (
+                "live" if self._device.has_live_data else "no live data"
+            )
+            _TIMING_LOG.debug(
+                "climate update: %s, relogin %s, %.1f s",
+                outcome,
+                "yes" if update["relogin"] else "no",
+                time.monotonic() - start,
+            )
+
+    async def _async_update(self, update: dict) -> None:
         """Get the latest state from the service."""
 
         async def _login() -> None:
+            update["relogin"] = True
             try:
                 await self._data.client.login()
                 await self._device.refresh()
@@ -614,7 +647,8 @@ class HoneywellUSThermostat(ClimateEntity):
                 APIRateLimited,
                 AuthError,
                 ClientConnectionError,
-            ):
+            ) as ex:
+                update["outcome"] = type(ex).__name__
                 self._retry += 1
                 self._attr_available = self._retry <= RETRY
                 return
@@ -633,12 +667,14 @@ class HoneywellUSThermostat(ClimateEntity):
             AscConnectionError,
             APIRateLimited,
             ClientConnectionError,
-        ):
+        ) as ex:
+            update["outcome"] = type(ex).__name__
             self._retry += 1
             self._attr_available = self._retry <= RETRY
             return
 
         except UnexpectedResponse:
+            update["outcome"] = "unexpected reply"
             return
 
         self._attr_available = True

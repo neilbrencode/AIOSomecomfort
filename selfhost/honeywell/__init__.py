@@ -21,7 +21,12 @@ from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
-from .const import CONF_COOL_AWAY_TEMPERATURE, CONF_HEAT_AWAY_TEMPERATURE, DOMAIN
+from .const import (
+    CONF_COOL_AWAY_TEMPERATURE,
+    CONF_HEAT_AWAY_TEMPERATURE,
+    DOMAIN,
+    REQUEST_TIMEOUT,
+)
 from .services import async_setup_services
 
 UPDATE_LOOP_SLEEP_TIME = 5
@@ -271,7 +276,9 @@ async def async_setup_entry(
     # cookies can still leak into other integrations when using the shared
     # session. See issue #147395.
     session = async_create_clientsession(hass)
-    client = aiosomecomfort.AIOSomeComfort(username, password, session=session)
+    client = aiosomecomfort.AIOSomeComfort(
+        username, password, timeout=REQUEST_TIMEOUT, session=session
+    )
     used_saved = False
     try:
         await client.login()
