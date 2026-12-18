@@ -13,6 +13,7 @@ import aiosomecomfort
 from aiosomecomfort import canonical_location_list, normalize_location_list
 from aiosomecomfort.exceptions import ConnectionError as SomeComfortConnectionError
 from aiosomecomfort.exceptions import (
+    IncompleteLocationList,
     UnauthorizedError,
     UnexpectedResponse,
 )
@@ -162,6 +163,7 @@ class TestNormalizeLocationList(unittest.TestCase):
             [_location(1, _device(10), _device(11), _device(12))],
             [_location(1, _device(10))],
             [_location(1, _device(10), _device(11, "Renamed"))],
+            [_location(1, _device(10), _device(11, mac="00D02D0000FF"))],
             [_location(1, _device(10), _device(11)), _location(2)],
         ):
             with self.subTest(changed=changed_raw):
@@ -531,6 +533,28 @@ class TestHasLiveData(PortalTestCase):
 class TestHasLiveDataAfterAFailure(PortalTestCase):
     """has_live_data describes the last refresh, even one that raised."""
 
+    async def test_it_is_false_while_a_refresh_is_running(self):
+        """Live before, then false until the next refresh has finished."""
+        await self.within_watchdog(self.client.discover())
+        device = self.client.default_device
+        self.assertTrue(device.has_live_data)
+        started = asyncio.Event()
+        release = asyncio.Event()
+        real = self.client.get_thermostat_data
+
+        async def slow(device_id):
+            started.set()
+            await release.wait()
+            return await real(device_id)
+
+        self.client.get_thermostat_data = slow
+        refresh = asyncio.ensure_future(device.refresh())
+        await self.within_watchdog(started.wait())
+        self.assertFalse(device.has_live_data)
+        release.set()
+        await self.within_watchdog(refresh)
+        self.assertTrue(device.has_live_data)
+
     async def test_a_failure_in_the_second_request_clears_it(self):
         """A good CheckDataSession reply, then GetData fails: not live."""
         await self.within_watchdog(self.client.discover())
@@ -626,8 +650,25 @@ class TestGetLocationList(PortalTestCase):
     async def test_four_full_pages_raise(self):
         """A list that may go past page 4 is never taken for the inventory."""
         self.pages = [[_location(n, _device(n * 10))] for n in range(1, 5)]
-        with self.assertRaises(UnexpectedResponse):
+        with self.assertRaises(IncompleteLocationList):
             await self.within_watchdog(self.client.get_location_list())
+
+    async def test_only_lasting_problems_are_incomplete_lists(self):
+        """A malformed record is IncompleteLocationList; HTML, bad JSON and 504 aren't."""
+        self.pages = [[_location(1, _device(10)), {"LocationID": 2}]]
+        with self.assertRaises(IncompleteLocationList):
+            await self.within_watchdog(self.client.get_location_list())
+        passing = {
+            "html": lambda: web.Response(text="<html>", content_type="text/html"),
+            "bad json": lambda: web.Response(text="[", content_type="application/json"),
+            "504": lambda: web.Response(status=504),
+        }
+        for name, respond in passing.items():
+            with self.subTest(name):
+                self.page_responses = {1: respond}
+                with self.assertRaises(UnexpectedResponse) as caught:
+                    await self.within_watchdog(self.client.get_location_list())
+                self.assertNotIsInstance(caught.exception, IncompleteLocationList)
 
     async def test_status_handling_matches_discovery(self):
         """Same status order as today: 401/403, then 5xx or redirect, then other."""
