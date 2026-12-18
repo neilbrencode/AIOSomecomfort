@@ -284,8 +284,8 @@ class TestLocationListSnapshot(PortalTestCase):
         self.assertEqual(sorted(self.client.locations_by_id), [1, 2])
         self.assertEqual(self.client.location_list, before)
 
-    async def test_a_plain_discovery_never_undoes_a_replacement(self):
-        """A plain discover() finishing after a replacement doesn't restore its locations."""
+    async def test_a_plain_discovery_adds_to_the_current_set(self):
+        """A plain discover() ending after a replacement adds only what it found."""
         self.pages = [[_location(1, _device(10)), _location(2, _device(20))]]
         await self.within_watchdog(self.client.discover())
         paused = asyncio.Event()
@@ -433,6 +433,20 @@ class TestHasLiveData(PortalTestCase):
 
 class TestHasLiveDataAfterAFailure(PortalTestCase):
     """has_live_data describes the last refresh, even one that raised."""
+
+    async def test_a_failure_in_the_second_request_clears_it(self):
+        """A good CheckDataSession reply, then GetData fails: not live."""
+        await self.within_watchdog(self.client.discover())
+        device = self.client.default_device
+        device._gdata = {}  # so refresh() asks for GetData again
+
+        async def unauthorized(_device_id):
+            raise UnauthorizedError("401")
+
+        self.client.get_data = unauthorized
+        with self.assertRaises(UnauthorizedError):
+            await self.within_watchdog(device.refresh())
+        self.assertFalse(device.has_live_data)
 
     async def test_a_rate_limited_refresh_clears_it(self):
         """Live, then the login cooldown blocks the next refresh: no longer live."""

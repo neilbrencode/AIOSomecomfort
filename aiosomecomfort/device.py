@@ -64,7 +64,7 @@ class Device(object):
             )
         data = await self._client.get_thermostat_data(self.deviceid)
         _LOG.debug("Refresh data %s", data)
-        self._live_reply = (
+        live = (
             isinstance(data, dict)
             and bool(data.get("success"))
             and isinstance(data.get("latestData"), dict)
@@ -82,12 +82,15 @@ class Device(object):
             ):
                 self._gdata = await self._client.get_data(self.deviceid)
             self._last_refresh = time.time()
+        # Last, so a refresh that raises anywhere above is never live.
+        self._live_reply = live
 
     @property
     def has_live_data(self) -> bool:
-        """Whether the last refresh got a successful reply with thermostat data.
+        """Whether the last refresh completed with a successful reply and data.
 
-        This is the bar a thermostat on the account meets during discovery.
+        False while a refresh is under way and after one that raised.  This is
+        the bar a thermostat on the account meets during discovery.
         It does not check individual fields, which vary with the equipment.
         """
         return self._live_reply

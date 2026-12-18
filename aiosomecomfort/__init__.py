@@ -430,8 +430,11 @@ class AIOSomeComfort(object):
         With ``location_list`` (entries saved from ``location_list``), build
         the locations from it instead of fetching them: no location request
         is made, and each device still makes its first refresh.  With
-        ``replace``, the result replaces locations from earlier calls, and
-        only once the call succeeds; otherwise they are kept, as before.
+        ``replace``, the result replaces locations from earlier calls once the
+        call succeeds, as a new client's discovery would; ``location_list``
+        says whether it was complete.  Without it, found locations are added
+        to the current ones, as before.  Concurrent calls on one client are
+        not coordinated: each adds or replaces what it found when it ends.
         """
         replacement = {}
         if location_list is None:
