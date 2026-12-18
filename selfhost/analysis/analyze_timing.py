@@ -72,7 +72,13 @@ MAX_GAP = 360.0
 
 
 def _time(text: str) -> dt.datetime:
-    return dt.datetime.fromisoformat(text)
+    """A naive local time. Log lines are naive local times; REST history
+    times carry a zone and are converted to this machine's local time,
+    which must be the Home Assistant instance's zone."""
+    when = dt.datetime.fromisoformat(text)
+    if when.tzinfo is not None:
+        when = when.astimezone().replace(tzinfo=None)
+    return when
 
 
 @dataclass
@@ -104,6 +110,7 @@ class Report:
     have_history: bool = False
     history_start: dt.datetime | None = None
     first_line: dt.datetime | None = None
+    last_line: dt.datetime | None = None
     max_devices: int = 0
 
 
@@ -117,6 +124,8 @@ def parse(lines, history=None) -> Report:
         timing = logger == "somecomfort.timing" or logger.endswith("honeywell.timing")
         if timing and (report.first_line is None or when < report.first_line):
             report.first_line = when
+        if timing and (report.last_line is None or when > report.last_line):
+            report.last_line = when
         if LATE in message:
             report.late += 1
         elif logger == "somecomfort.timing":
@@ -188,6 +197,14 @@ def parse(lines, history=None) -> Report:
                 down = None
         if down is not None:
             report.unavailable.append((down, None))
+        # Only periods overlapping the timing lines' window count.
+        if report.first_line is not None and report.last_line is not None:
+            report.unavailable = [
+                (start, end)
+                for start, end in report.unavailable
+                if start <= report.last_line
+                and (end is None or end >= report.first_line)
+            ]
     return report
 
 
@@ -215,9 +232,12 @@ def summarize(report: Report) -> dict:
     outcomes: dict[str, int] = {}
     for u in report.updates:
         outcomes[u.outcome] = outcomes.get(u.outcome, 0) + 1
-    live_share = (
-        outcomes.get("live", 0) / len(report.updates) if report.updates else 0.0
-    )
+    matched = {id(u.request) for u in report.updates if u.request}
+    # A polling request without its own update line: its update line is
+    # missing, so it counts as a non-live update (conservative).
+    unmatched_requests = sum(1 for r in polling if id(r) not in matched)
+    updates_counted = len(report.updates) + unmatched_requests
+    live_share = outcomes.get("live", 0) / updates_counted if updates_counted else 0.0
     usable_45, usable_60 = recovered(45.0, True), recovered(60.0, True)
     summary = {
         "polling requests": len(polling),
@@ -232,6 +252,9 @@ def summarize(report: Report) -> dict:
         "startup or stage requests": len(report.requests) - len(polling),
         "updates by outcome": outcomes,
         "updates with a re-login": sum(1 for u in report.updates if u.relogin),
+        "polling requests without an update line (counted as not live)": (
+            unmatched_requests
+        ),
         "updates without a single matched request": sum(
             1 for u in report.updates if not u.relogin and u.request is None
         ),

@@ -259,6 +259,58 @@ class TestVerdict(unittest.TestCase):
         self.assertTrue(summary["verdict"].startswith("incomplete"))
         self.assertIn("history starts after", summary["verdict"])
 
+    def test_rest_history_times_with_a_zone_work(self):
+        """REST history gives zone-aware UTC times; they're compared as local."""
+        lines = []
+        for i in range(100):
+            lines += _poll(100 + 90 * i, 40.0)
+        utc = (T0 - dt.timedelta(hours=1)).astimezone(dt.UTC)
+        history = [{"state": "heat", "last_changed": utc.isoformat()}]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines, history))
+        self.assertEqual(summary["verdict"], "60/90 works")
+
+    def test_missing_update_lines_count_as_not_live(self):
+        """94 matched live updates and 6 requests with no update line: 94%."""
+        lines = []
+        for i in range(100):
+            if i < 94:
+                lines += _poll(100 + 90 * i, 40.0)
+            else:
+                lines.append(
+                    _lib(100 + 90 * i, f"{REQ} -> 200 application/json, 40.0 s")
+                )
+        history = [{"state": "heat", "last_changed": _at(0)}]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines, history))
+        self.assertEqual(
+            summary["polling requests without an update line (counted as not live)"], 6
+        )
+        self.assertEqual(
+            summary["verdict"],
+            # Usable recovery is 94%, above 90%; only live share (94%) fails.
+            "60/90 does not meet the thresholds: live share",
+        )
+
+    def test_only_outages_in_the_window_count(self):
+        """An outage that ended before the first line doesn't count; one spanning it does."""
+        lines = []
+        for i in range(100):
+            lines += _poll(10_000 + 90 * i, 40.0)
+        before = [
+            {"state": "heat", "last_changed": _at(0)},
+            {"state": "unavailable", "last_changed": _at(1000)},
+            {"state": "heat", "last_changed": _at(2000)},
+        ]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines, before))
+        self.assertEqual(summary["unavailable periods"], 0)
+        self.assertEqual(summary["verdict"], "60/90 works")
+        spanning = [
+            {"state": "heat", "last_changed": _at(0)},
+            {"state": "unavailable", "last_changed": _at(9_000)},
+            {"state": "heat", "last_changed": _at(10_050)},
+        ]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines, spanning))
+        self.assertEqual(summary["unavailable periods"], 1)
+
     def test_an_empty_history_gives_no_verdict(self):
         """An empty export (wrong entity, nothing recorded) is no evidence."""
         lines = []
