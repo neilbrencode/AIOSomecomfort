@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 from unittest.mock import patch
 
+from aiohttp.client_exceptions import ClientConnectionError
 import aiosomecomfort
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
@@ -165,8 +166,6 @@ async def test_an_unsupported_store_version_is_a_miss(
     [
         aiosomecomfort.UnexpectedResponse("x"),
         aiosomecomfort.UnauthorizedError("x"),
-        aiosomecomfort.ConnectionError("x"),
-        TimeoutError(),
         AttributeError("'list' object has no attribute 'get'"),  # a [] reply
         None,  # discovery succeeds, but the thermostat didn't answer with data
     ],
@@ -195,6 +194,30 @@ async def test_a_failed_start_from_the_saved_list_falls_back_once(
     ]
     assert _saved(hass_storage, config_entry)["locations"] == SAVED
     client.get_location_list.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        TimeoutError(),
+        aiosomecomfort.ConnectionError("x"),
+        aiosomecomfort.ConnectionTimeout("x"),
+        ClientConnectionError("x"),
+    ],
+)
+@patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
+async def test_a_slow_portal_retries_setup_from_the_saved_list(
+    hass: HomeAssistant, config_entry, client, hass_storage, failure
+) -> None:
+    """A timeout or connection error isn't a stale list: retry later, no portal discovery."""
+    _store(hass_storage, config_entry, SAVED)
+    client.discover.side_effect = failure
+    await _setup(hass, config_entry)
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert [c.kwargs for c in client.discover.await_args_list] == [
+        {"location_list": SAVED, "replace": True}
+    ]
+    assert _saved(hass_storage, config_entry)["locations"] == SAVED
 
 
 @patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)

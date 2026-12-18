@@ -32,9 +32,21 @@ _LOGGER = logging.getLogger(__name__)
 # portal's location requests, then check the list in the background.
 STORE_VERSION = 1
 LOCATION_CACHE = f"{DOMAIN}_location_cache"
-# A start from the saved list falls back to the portal on any other failure,
-# including a malformed reply from a thermostat the account no longer has.
-SAVED_LIST_PASS_THROUGH = (aiosomecomfort.AuthError, aiosomecomfort.APIRateLimited)
+# A start from the saved list passes these through, as setup handles them
+# today: a slow or unreachable portal (setup is retried later, from the saved
+# list again), a failed sign-in and rate limiting. A portal discovery would
+# make the same slow requests and more, so it can't help with them.
+SAVED_LIST_PASS_THROUGH = (
+    aiosomecomfort.AuthError,
+    aiosomecomfort.APIRateLimited,
+    aiosomecomfort.ConnectionError,
+    aiosomecomfort.ConnectionTimeout,
+    TimeoutError,
+    ClientConnectionError,
+)
+# Any other failure may mean the saved list is out of date (for example a
+# malformed reply from a thermostat the account no longer has), so the same
+# attempt falls back to a portal discovery.
 PLATFORMS = [Platform.CLIMATE, Platform.HUMIDIFIER, Platform.SENSOR, Platform.SWITCH]
 
 MIGRATE_OPTIONS_KEYS = {CONF_COOL_AWAY_TEMPERATURE, CONF_HEAT_AWAY_TEMPERATURE}
