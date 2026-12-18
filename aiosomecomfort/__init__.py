@@ -384,7 +384,7 @@ class AIOSomeComfort(object):
             with _RequestTimer("POST", log_path, page) as timer:
                 params = {"page": page, "filter": ""}
                 resp = await self._session.post(
-                    url, params=params, headers=self._headers
+                    url, params=params, timeout=self._timeout, headers=self._headers
                 )
                 timer.record(resp)
                 self._update_auth_cookie(resp)

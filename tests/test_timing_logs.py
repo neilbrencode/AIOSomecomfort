@@ -397,14 +397,18 @@ class TestFailures(TimingLogTestCase):
         )
         self.assertIsNotNone(summary, self.timing_lines())
         self.assertTrue(0.4 <= float(summary.group(1)) <= 2.0)
-        # The location request's arguments are exactly what they were before.
+        # The location request's arguments: today's, plus fork issue #1's timeout.
         (call,) = spy.call_args_list
         self.assertEqual(
             call.args, (f"{self.base_url}/portal/Location/GetLocationListData/",)
         )
         self.assertEqual(
             call.kwargs,
-            {"params": {"page": 1, "filter": ""}, "headers": client._headers},
+            {
+                "params": {"page": 1, "filter": ""},
+                "timeout": 0.5,
+                "headers": client._headers,
+            },
         )
 
     async def test_login_401_logs_the_type_and_never_the_message(self):
