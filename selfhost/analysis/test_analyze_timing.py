@@ -80,9 +80,21 @@ class TestBoundariesAndAttribution(unittest.TestCase):
                 level="WARNING",
             ),
         ]
-        lines += _poll(
-            1400, 0.5
-        )  # 445 s after the last live update: a gap over 6 minutes
+        lines += [
+            # Headers, then the body read timed out: a cut-off timeout.
+            _lib(1200, f"{REQ} -> 200 application/json TimeoutError after 60.3 s"),
+            _update(1200.05, "climate update: TimeoutError, relogin no, 60.4 s"),
+            # Another integration's late update: not counted.
+            _line(
+                1250,
+                "homeassistant.components.climate",
+                "Updating other climate took longer than the scheduled update"
+                " interval 0:00:30",
+                level="WARNING",
+            ),
+        ]
+        # 445 s after the last live update: a gap over 6 minutes.
+        lines += _poll(1400, 0.5)
         history = [
             {"state": "heat", "last_changed": _at(0)},
             {"state": "unavailable", "last_changed": _at(1000)},
@@ -91,9 +103,9 @@ class TestBoundariesAndAttribution(unittest.TestCase):
         self.summary = analyze_timing.summarize(analyze_timing.parse(lines, history))
 
     def test_denominator_includes_timeouts_and_starts_at_30_1(self):
-        """30.1, 45.0, 45.1, 60.0, 60.1 and the timeout: 6, not 30.0."""
+        """30.1, 45.0, 45.1, 60.0, 60.1 and both timeouts: 7, not 30.0."""
         self.assertEqual(
-            self.summary["denominator (30.1 s or more, timeouts included)"], 6
+            self.summary["denominator (30.1 s or more, timeouts included)"], 7
         )
 
     def test_usable_recovery_needs_a_live_update(self):
@@ -103,18 +115,18 @@ class TestBoundariesAndAttribution(unittest.TestCase):
         self.assertEqual(self.summary["recovered by 60 s, transport"], 5)
 
     def test_cut_off_and_other_failures(self):
-        """The timeout is cut off; the 500 is another failure, outside the denominator."""
-        self.assertEqual(self.summary["cut off at 60 s"], 1)
+        """Both timeouts, with or without headers, are cut off; the 500 isn't."""
+        self.assertEqual(self.summary["cut off at 60 s"], 2)
         self.assertEqual(self.summary["other request failures"], 1)
 
     def test_startup_and_relogin_requests_are_not_polling(self):
         """The saved-list start's request and the re-login's two are not polling."""
         self.assertEqual(self.summary["startup or stage requests"], 3)
         self.assertEqual(self.summary["updates with a re-login"], 1)
-        self.assertEqual(self.summary["polling requests"], 10)
+        self.assertEqual(self.summary["polling requests"], 11)
 
     def test_gaps_warnings_and_availability(self):
-        """One late warning, one gap over 6 minutes, one unavailable period."""
+        """One honeywell late warning (not the other's), one gap, one period."""
         self.assertEqual(
             self.summary["late-update warnings (skipped polls, inferred)"], 1
         )
@@ -122,42 +134,94 @@ class TestBoundariesAndAttribution(unittest.TestCase):
         self.assertEqual(self.summary["unavailable periods"], 1)
 
     def test_too_few_slow_requests_is_inconclusive(self):
-        """6 slow requests is under the 100-request minimum."""
+        """7 slow requests is under the 100-request minimum."""
         self.assertTrue(self.summary["verdict"].startswith("inconclusive"))
 
 
 class TestVerdict(unittest.TestCase):
-    """The thresholds, with enough slow requests to decide."""
+    """Each threshold on its own, with every other one passing."""
 
-    def _summary(self, took_each, timeouts=0):
-        lines = []
-        for i, took in enumerate(took_each):
-            lines += _poll(100 + 90 * i, took)
-        base = 100 + 90 * len(took_each)
-        for i in range(timeouts):
+    def _summary(
+        self, slow=40.0, fast=0, no_live=0, timeouts=0, gap=False, history=None
+    ):
+        lines, t = [], 100.0
+        for _ in range(100):
+            lines += _poll(t, slow)
+            t += 90
+        for _ in range(fast):
+            lines += _poll(t, 0.5)
+            t += 90
+        for _ in range(no_live):
+            lines += _poll(t, 0.5, outcome="no live data")
+            t += 90
+        for _ in range(timeouts):
             lines += [
-                _lib(base + 90 * i, f"{REQ} -> TimeoutError after 60.2 s"),
-                _update(
-                    base + 90 * i + 0.05,
-                    "climate update: TimeoutError, relogin no, 60.3 s",
-                ),
+                _lib(t, f"{REQ} -> TimeoutError after 60.2 s"),
+                _update(t + 0.05, "climate update: TimeoutError, relogin no, 60.3 s"),
             ]
-        return analyze_timing.summarize(analyze_timing.parse(lines))
+            t += 90
+        if gap:
+            t += 400  # one gap over 6 minutes between live replies
+            lines += _poll(t, 0.5)
+        if history is None:
+            history = [{"state": "heat", "last_changed": _at(0)}]
+        return analyze_timing.summarize(analyze_timing.parse(lines, history))
 
-    def test_60_90_works_and_45_is_enough(self):
-        """100 slow requests, all recovered by 45 s, all live."""
-        summary = self._summary([40.0] * 100)
-        self.assertEqual(summary["verdict"], "60/90 works; 45 s would be enough")
+    def test_works_and_45_is_enough(self):
+        """100 slow requests, all usable by 45 s, all live: both pass."""
+        self.assertEqual(
+            self._summary()["verdict"], "60/90 works; 45 s would be enough"
+        )
 
-    def test_60_90_works_but_45_is_not_enough(self):
-        """Recovered by 60 s but mostly after 45 s."""
-        summary = self._summary([50.0] * 100)
-        self.assertEqual(summary["verdict"], "60/90 works")
+    def test_works_but_45_is_not_enough(self):
+        """Usable by 60 s but after 45 s."""
+        self.assertEqual(self._summary(slow=50.0)["verdict"], "60/90 works")
 
-    def test_too_many_timeouts_fails(self):
-        """20 of 120 slow requests cut off: under 90% recovered."""
-        summary = self._summary([50.0] * 100, timeouts=20)
+    def test_recovery_under_90_percent_fails(self):
+        """12 timeouts of 112 slow: 89% recovered, live share still 97%."""
+        summary = self._summary(slow=50.0, fast=300, timeouts=12)
         self.assertEqual(summary["verdict"], "60/90 does not meet the thresholds")
+
+    def test_live_share_under_95_percent_fails(self):
+        """All slow requests recovered, but 10 of 110 updates had no live data."""
+        summary = self._summary(no_live=10)
+        self.assertEqual(summary["verdict"], "60/90 does not meet the thresholds")
+
+    def test_a_gap_over_6_minutes_fails(self):
+        """Everything else passes; one 400 s gap between usable replies."""
+        summary = self._summary(gap=True)
+        self.assertEqual(summary["verdict"], "60/90 does not meet the thresholds")
+
+    def test_an_unavailable_period_fails(self):
+        """Everything else passes; the recorded history has one unavailable period."""
+        history = [
+            {"state": "heat", "last_changed": _at(0)},
+            {"state": "unavailable", "last_changed": _at(500)},
+            {"state": "heat", "last_changed": _at(600)},
+        ]
+        summary = self._summary(history=history)
+        self.assertEqual(summary["verdict"], "60/90 does not meet the thresholds")
+
+    def test_no_history_gives_no_verdict(self):
+        """Without availability history, the result can't be judged."""
+        lines = []
+        for i in range(100):
+            lines += _poll(100 + 90 * i, 40.0)
+        summary = analyze_timing.summarize(analyze_timing.parse(lines))
+        self.assertTrue(summary["verdict"].startswith("incomplete"))
+
+    def test_more_than_one_thermostat_gives_no_verdict(self):
+        """A discovery line showing two thermostats: they can't be told apart."""
+        lines = [
+            _lib(
+                10, "discover: ok, 1 locations, 2 devices, 0 skipped, 6 requests, 3.0 s"
+            )
+        ]
+        for i in range(100):
+            lines += _poll(100 + 90 * i, 40.0)
+        history = [{"state": "heat", "last_changed": _at(0)}]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines, history))
+        self.assertTrue(summary["verdict"].startswith("not supported"))
 
 
 if __name__ == "__main__":

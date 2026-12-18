@@ -29,11 +29,17 @@ Rules, as the plan fixes them:
   included. It is used for both the 100-request stopping rule and the
   percentages.
 - Usable recovery needs the matched update to be ``live``; transport
-  recovery needs only a 200.
+  recovery needs only a 200. A request that got headers and then raised
+  (``200 application/json TimeoutError after ...``) counts as that exception.
+- Late-update warnings count only for the honeywell climate platform.
+- One thermostat only: the lines can't tell thermostats apart, so a
+  discovery line showing more than one gives no verdict. Without the
+  availability history, there is no verdict either.
 """
 
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import itertools
 import json
@@ -53,7 +59,10 @@ STAGE = re.compile(
     r"^(login|discover|discover \(saved list\)|check locations): (\w+),.* (\d+\.\d) s$"
 )
 UPDATE = re.compile(r"^climate update: (.+), relogin (yes|no), (\d+\.\d) s$")
-LATE = "took longer than the scheduled update interval"
+LATE = "Updating honeywell climate took longer than the scheduled update interval"
+DEVICES = re.compile(
+    r"^discover(?: \(saved list\))?: \w+, \d+ locations, (\d+) devices,"
+)
 MATCH_WINDOW = 0.2
 MAX_GAP = 360.0
 
@@ -88,6 +97,8 @@ class Report:
     unavailable: list[tuple[dt.datetime, dt.datetime | None]] = field(
         default_factory=list
     )
+    have_history: bool = False
+    max_devices: int = 0
 
 
 def parse(lines, history=None) -> Report:
@@ -107,42 +118,56 @@ def parse(lines, history=None) -> Report:
                 elif r.group(3):
                     report.requests.append(Request(when, float(r.group(4)), r.group(3)))
                 else:
-                    report.requests.append(Request(when, float(r.group(7)), r.group(5)))
+                    # Headers arrived, then the exception (e.g. a body read
+                    # that timed out): the outcome is the exception.
+                    report.requests.append(Request(when, float(r.group(7)), r.group(6)))
                 continue
             s = STAGE.match(message)
             if s:
                 report.stages.append((when, s.group(1), s.group(2), float(s.group(3))))
+            d = DEVICES.match(message)
+            if d:
+                report.max_devices = max(report.max_devices, int(d.group(1)))
         elif logger.endswith("honeywell.timing"):
             u = UPDATE.match(message)
             if u:
                 report.updates.append(
                     Update(when, float(u.group(3)), u.group(1), u.group(2) == "yes")
                 )
+    report.requests.sort(key=lambda r: r.end)
+    ends = [r.end for r in report.requests]
+
+    def between(start, end):
+        """The requests that ended from start to end, inclusive."""
+        lo = bisect.bisect_left(ends, start)
+        hi = bisect.bisect_right(ends, end)
+        return report.requests[lo:hi]
+
     for end, name, _, seconds in report.stages:
-        start = end - dt.timedelta(seconds=seconds)
-        for request in report.requests:
-            if request.stage is None and start <= request.end <= end:
+        for request in between(end - dt.timedelta(seconds=seconds), end):
+            if request.stage is None:
                 request.stage = name
     for update in report.updates:
         if update.relogin:
             # Every request in a re-login update (its login and its second
             # refresh) belongs to the re-login, not to polling.
             start = update.end - dt.timedelta(seconds=update.seconds)
-            for request in report.requests:
-                if request.stage is None and start <= request.end <= update.end:
+            for request in between(start, update.end):
+                if request.stage is None:
                     request.stage = "relogin"
+    window = dt.timedelta(seconds=MATCH_WINDOW)
     for update in report.updates:
         if update.relogin:
             continue
         candidates = [
             r
-            for r in report.requests
+            for r in between(update.end - window, update.end + window)
             if r.stage is None
-            and abs((r.end - update.end).total_seconds()) <= MATCH_WINDOW
         ]
         if len(candidates) == 1:
             update.request = candidates[0]
-    if history:
+    if history is not None:
+        report.have_history = True
         down = None
         for state in sorted(history, key=lambda s: s["last_changed"]):
             when = _time(state["last_changed"])
@@ -208,7 +233,14 @@ def summarize(report: Report) -> dict:
             (name, outcome, seconds) for _, name, outcome, seconds in report.stages
         ],
     }
-    if n < 100:
+    if report.max_devices > 1:
+        verdict = (
+            "not supported: more than one thermostat; the timing lines can't tell"
+            " them apart"
+        )
+    elif not report.have_history:
+        verdict = "incomplete: no availability history given"
+    elif n < 100:
         verdict = "inconclusive: fewer than 100 requests took 30.1 s or more"
     else:
         works = (
@@ -218,7 +250,9 @@ def summarize(report: Report) -> dict:
             and not report.unavailable
         )
         verdict = "60/90 works" if works else "60/90 does not meet the thresholds"
-        if usable_45 >= 0.9 * n:
+        # 45 s is judged only when everything else held: otherwise the run
+        # failed for reasons a shorter timeout wouldn't fix.
+        if works and usable_45 >= 0.9 * n:
             verdict += "; 45 s would be enough"
     summary["verdict"] = verdict
     return summary
