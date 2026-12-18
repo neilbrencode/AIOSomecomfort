@@ -261,20 +261,20 @@ class TestStages(TimingLogTestCase):
             [
                 f"POST /portal/Location/GetLocationListData/ page={page}"
                 f" -> 200 application/json, {entries} entries"
-                for page, entries in [(1, 1), (2, 0), (3, 0), (4, 0)]
+                for page, entries in [(1, 1), (2, 0)]
             ],
         )
         self.assertRegex(
-            requests[4],
+            requests[2],
             r"^GET /portal/Device/CheckDataSession/\{id\} -> 200 application/json,",
         )
         self.assertRegex(
-            requests[5], r"^POST /portal/Device/Menu/GetData -> 200 application/json,"
+            requests[3], r"^POST /portal/Device/Menu/GetData -> 200 application/json,"
         )
-        self.assertEqual(len(requests), 6, requests)
+        self.assertEqual(len(requests), 4, requests)
         self.assertRegex(
             self.stage_line("discover"),
-            r"^discover: ok, 1 locations, 1 devices, 0 skipped, 6 requests, \d+\.\d s$",
+            r"^discover: ok, 1 locations, 1 devices, 0 skipped, 4 requests, \d+\.\d s$",
         )
 
     async def test_repeated_discovery_counts_only_its_own_locations(self):
@@ -286,14 +286,14 @@ class TestStages(TimingLogTestCase):
         await self._within_watchdog(client.discover())
         self.assertRegex(
             self.stage_line("discover"),
-            r"^discover: ok, 1 locations, 1 devices, 0 skipped, 6 requests,",
+            r"^discover: ok, 1 locations, 1 devices, 0 skipped, 4 requests,",
         )
         self.pages = {}
         self._clear_records()
         await self._within_watchdog(client.discover())
         self.assertRegex(
             self.stage_line("discover"),
-            r"^discover: ok, 0 locations, 0 devices, 0 skipped, 4 requests,",
+            r"^discover: ok, 0 locations, 0 devices, 0 skipped, 1 requests,",
         )
         self.assertEqual(sorted(client.locations_by_id), [4242, 4343])
 
@@ -304,7 +304,7 @@ class TestStages(TimingLogTestCase):
         await self._within_watchdog(client.discover())
         self.assertRegex(
             self.stage_line("discover"),
-            r"^discover: ok, 1 locations, 1 devices, 0 skipped, 8 requests,",
+            r"^discover: ok, 1 locations, 1 devices, 0 skipped, 7 requests,",
         )
 
     async def test_failed_discovery_keeps_what_it_found(self):
@@ -317,7 +317,7 @@ class TestStages(TimingLogTestCase):
         self.assertRegex(
             self.stage_line("discover"),
             r"^discover: ConnectionError, 1 locations, 1 devices, 0 skipped,"
-            r" 7 requests,",
+            r" 5 requests,",
         )
 
     async def test_location_missing_devices_counts_as_skipped(self):
@@ -328,7 +328,7 @@ class TestStages(TimingLogTestCase):
         self.assertIn(", 1 entries, ", self.request_lines()[0])
         self.assertRegex(
             self.stage_line("discover"),
-            r"^discover: ok, 0 locations, 0 devices, 1 skipped, 4 requests,",
+            r"^discover: ok, 0 locations, 0 devices, 1 skipped, 2 requests,",
         )
 
     async def test_page_that_is_an_object_logs_no_entries(self):
@@ -355,7 +355,7 @@ class TestStages(TimingLogTestCase):
         )
         self.assertRegex(
             self.stage_line("discover"),
-            r"^discover: TypeError, 0 locations, 0 devices, 0 skipped, 4 requests,",
+            r"^discover: TypeError, 0 locations, 0 devices, 0 skipped, 2 requests,",
         )
 
     async def test_logoff_logs_one_request(self):
@@ -506,10 +506,10 @@ class TestTasks(TimingLogTestCase):
             self.request_lines()[0],
             r"^GET /portal/Device/CheckDataSession/\{id\} -> 200 application/json, ",
         )
-        self.assertEqual(len(self.request_lines()), 7)
+        self.assertEqual(len(self.request_lines()), 5)
         self.assertRegex(
             self.stage_line("discover"),
-            r"^discover: ok, 1 locations, 1 devices, 0 skipped, 6 requests, ",
+            r"^discover: ok, 1 locations, 1 devices, 0 skipped, 4 requests, ",
         )
 
     async def test_tasks_started_inside_a_stage_do_not_count_toward_it(self):

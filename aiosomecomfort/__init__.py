@@ -421,6 +421,10 @@ class AIOSomeComfort(object):
                     page_locations = await resp.json()
                     if isinstance(page_locations, list):
                         timer.entries = len(page_locations)
+                    # Pages are contiguous: the first empty page is the last one.
+                    # Only an empty list ends paging; a malformed page does not.
+                    if page_locations == []:
+                        break
                     json_responses.extend(page_locations)
 
         if len(json_responses) > 0:
