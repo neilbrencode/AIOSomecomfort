@@ -341,6 +341,29 @@ async def test_an_incomplete_check_answer_drops_the_saved_list(
     assert "incomplete answer" in caplog.text
 
 
+@pytest.mark.parametrize("trigger", ["incomplete check", "entry removal"])
+@patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
+async def test_a_failed_removal_is_best_effort(
+    hass: HomeAssistant, config_entry, client, hass_storage, caplog, trigger
+) -> None:
+    """Removal errors are a warning naming the type; setup and removal carry on."""
+    _store(hass_storage, config_entry, SAVED)
+    if trigger == "incomplete check":
+        client.get_location_list.side_effect = aiosomecomfort.IncompleteLocationList(
+            "x"
+        )
+    with patch.object(
+        honeywell.Store, "async_remove", side_effect=OSError("SECRET-disk")
+    ):
+        await _setup(hass, config_entry)
+        assert config_entry.state is ConfigEntryState.LOADED
+        if trigger == "entry removal":
+            await hass.config_entries.async_remove(config_entry.entry_id)
+            await hass.async_block_till_done(wait_background_tasks=True)
+    assert "Couldn't remove the location list (OSError)" in caplog.text
+    assert "SECRET-disk" not in caplog.text
+
+
 @patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
 async def test_rate_limiting_with_a_saved_list_retries_without_the_portal(
     hass: HomeAssistant, config_entry, client, hass_storage
