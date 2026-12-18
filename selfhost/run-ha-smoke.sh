@@ -5,7 +5,7 @@
 # honeywell integration is left as shipped. Mounts as in run-ha-tests.sh.
 set -e
 sed -e '/^python3 -m pytest/d' -e '/^cp \/selfhost\/honeywell\/__init__.py/d' \
-  -e '/^cp \/selfhost\/tests\/test_/d' /selfhost/run-ha-tests.sh > /tmp/setup.sh
+  -e '/^cp \/selfhost\/tests\/ha_location_cache/d' /selfhost/run-ha-tests.sh > /tmp/setup.sh
 . /tmp/setup.sh
 sha256sum "$HW/__init__.py"
 # Outside tests/components/honeywell: its conftest replaces the client with a mock.

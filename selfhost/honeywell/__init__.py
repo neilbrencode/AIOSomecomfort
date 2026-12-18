@@ -112,6 +112,13 @@ async def _async_save(cache: _LocationCache, account: str, entries: list) -> boo
     return True
 
 
+async def _async_remove_saved(cache: _LocationCache) -> None:
+    try:
+        await cache.store.async_remove()
+    except Exception as ex:  # noqa: BLE001 - the cache is best effort
+        _LOGGER.warning("Couldn't remove the location list (%s)", type(ex).__name__)
+
+
 async def _async_discover_saved(
     client: aiosomecomfort.AIOSomeComfort, saved: list
 ) -> bool:
@@ -146,6 +153,15 @@ async def _async_check_locations(
     """After a start from the saved list, reload once if the account changed."""
     try:
         current = await client.get_location_list()
+    except aiosomecomfort.UnexpectedResponse:
+        # A malformed or possibly truncated answer (e.g. a fifth page): drop
+        # the shortcut, so the next start discovers from the portal and saves
+        # only a complete answer.
+        _LOGGER.warning(
+            "Location check got an incomplete answer; next start asks the portal"
+        )
+        await _async_remove_saved(cache)
+        return
     except Exception as ex:  # noqa: BLE001 - keep the saved list on any failure
         _LOGGER.warning(
             "Location check failed (%s); keeping the saved list", type(ex).__name__
@@ -244,12 +260,7 @@ async def async_setup_entry(
             await _async_save(cache, account, found)
         elif found is not None:
             # A complete answer with no thermostats: keep nothing stale.
-            try:
-                await cache.store.async_remove()
-            except Exception as ex:  # noqa: BLE001 - the cache is best effort
-                _LOGGER.warning(
-                    "Couldn't remove the location list (%s)", type(ex).__name__
-                )
+            await _async_remove_saved(cache)
 
     if len(devices) == 0:
         raise ConfigEntryError(
@@ -285,10 +296,7 @@ async def async_remove_entry(
         cache = _new_location_cache(hass, config_entry.entry_id)
     if cache.pending_save is not None:
         await asyncio.gather(cache.pending_save, return_exceptions=True)
-    try:
-        await cache.store.async_remove()
-    except Exception as ex:  # noqa: BLE001 - the cache is best effort
-        _LOGGER.warning("Couldn't remove the location list (%s)", type(ex).__name__)
+    await _async_remove_saved(cache)
 
 
 @dataclass

@@ -299,11 +299,11 @@ async def test_check_different_again_saves_without_a_second_reload(
     [
         ([], "found no thermostats"),
         ([{"LocationID": 1, "Devices": []}], "found no thermostats"),
-        (
-            aiosomecomfort.UnexpectedResponse("x"),
-            "Location check failed (UnexpectedResponse)",
-        ),
         (TimeoutError(), "Location check failed (TimeoutError)"),
+        (
+            aiosomecomfort.ConnectionError("x"),
+            "Location check failed (ConnectionError)",
+        ),
     ],
 )
 @patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
@@ -321,6 +321,32 @@ async def test_check_failures_keep_the_saved_list(
     reload.assert_not_called()
     assert _saved(hass_storage, config_entry)["locations"] == SAVED
     assert message in caplog.text
+
+
+@patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
+async def test_an_incomplete_check_answer_drops_the_saved_list(
+    hass: HomeAssistant, config_entry, client, hass_storage, caplog
+) -> None:
+    """A malformed or truncated answer (a fifth page): next start asks the portal."""
+    _store(hass_storage, config_entry, SAVED)
+    client.get_location_list.side_effect = aiosomecomfort.UnexpectedResponse("x")
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload:
+        await _setup(hass, config_entry)
+    reload.assert_not_called()
+    assert _key(config_entry) not in hass_storage
+    assert "incomplete answer" in caplog.text
+
+
+@patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
+async def test_rate_limiting_with_a_saved_list_retries_without_the_portal(
+    hass: HomeAssistant, config_entry, client, hass_storage
+) -> None:
+    """APIRateLimited passes through: setup retries later, no fallback discovery."""
+    _store(hass_storage, config_entry, SAVED)
+    client.discover.side_effect = aiosomecomfort.APIRateLimited("x")
+    await _setup(hass, config_entry)
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert client.discover.await_count == 1
 
 
 @patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
@@ -481,12 +507,12 @@ async def test_check_warning_names_no_identifiers(
 ) -> None:
     """A failed background check logs the type, never the message."""
     _store(hass_storage, config_entry, SAVED)
-    client.get_location_list.side_effect = aiosomecomfort.UnexpectedResponse(
+    client.get_location_list.side_effect = aiosomecomfort.ConnectionError(
         "SECRET-7654321 device2"
     )
     await _setup(hass, config_entry)
     lines = _honeywell_warnings(caplog)
-    assert any("Location check failed (UnexpectedResponse)" in line for line in lines)
+    assert any("Location check failed (ConnectionError)" in line for line in lines)
     for line in lines:
         for secret in SECRETS:
             assert secret not in line, line

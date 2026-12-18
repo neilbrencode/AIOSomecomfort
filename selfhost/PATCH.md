@@ -20,7 +20,7 @@ tests at tag 2026.12.2 (`/core`, a sparse checkout of
 `packages/pytest-homeassistant`), this folder (`/selfhost`) and the build C
 wheel (`/wheel`).
 
-- `run-ha-tests.sh`: core's honeywell tests plus `tests/test_location_cache_ha.py`,
+- `run-ha-tests.sh`: core's honeywell tests plus `tests/ha_location_cache.py`,
   with this `__init__.py` copied over the built-in one.
 - `run-ha-smoke.sh`: a cold start of this folder as a custom integration, with
   the real library against a fake portal.

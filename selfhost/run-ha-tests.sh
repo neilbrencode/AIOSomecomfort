@@ -23,7 +23,8 @@ uv pip install --system -q --no-deps /wheel/*.whl
 HW=/usr/src/homeassistant/homeassistant/components/honeywell
 cp /selfhost/honeywell/__init__.py "$HW/__init__.py"
 rm -rf "$HW/__pycache__"
-cp /selfhost/tests/test_*.py tests/components/honeywell/
+# Named so a plain pytest run of this repository doesn't collect it.
+cp /selfhost/tests/ha_location_cache.py tests/components/honeywell/test_location_cache_ha.py
 HONEYWELL_OVERRIDE_SHA256=$(sha256sum /selfhost/honeywell/__init__.py | cut -d' ' -f1)
 export HONEYWELL_OVERRIDE_SHA256
 python3 -c "import importlib.metadata as m; print('AIOSomecomfort', m.version('AIOSomecomfort'))"
