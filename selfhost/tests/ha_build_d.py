@@ -193,6 +193,7 @@ async def test_a_relogin_update_can_still_run_late(
     await _setup(hass, config_entry)
     login_done = asyncio.Event()
     in_second_refresh = asyncio.Event()
+    release = asyncio.Event()
     calls = 0
 
     async def refresh():
@@ -200,8 +201,9 @@ async def test_a_relogin_update_can_still_run_late(
         calls += 1
         if calls == 1:
             raise aiosomecomfort.UnauthorizedError("401")
-        in_second_refresh.set()
-        await asyncio.Event().wait()  # still running at the next poll
+        if calls == 2:
+            in_second_refresh.set()
+            await release.wait()  # still running at the next poll
 
     async def login():
         login_done.set()
@@ -216,6 +218,12 @@ async def test_a_relogin_update_can_still_run_late(
     await hass.async_block_till_done()
     assert login_done.is_set()
     assert LATE in caplog.text
+    # Once the update finishes, polling resumes as normal.
+    release.set()
+    await hass.async_block_till_done()
+    async_fire_time_changed(hass, start + 3 * climate.SCAN_INTERVAL)
+    await hass.async_block_till_done()
+    assert calls == 3
 
 
 @pytest.mark.parametrize(
@@ -293,6 +301,21 @@ async def test_each_update_logs_one_timing_line(
     assert len(lines) == 1, lines
     assert lines[0].startswith(expected), lines[0]
     assert analyze_timing.UPDATE.match(lines[0]), lines[0]
+
+
+async def test_the_timing_line_reports_the_measured_time(
+    hass: HomeAssistant, config_entry, device, caplog
+) -> None:
+    """The elapsed time is the update's own, from the monotonic clock."""
+    await _setup(hass, config_entry)
+    caplog.set_level(logging.DEBUG, logger=TIMING_LOGGER)
+    caplog.clear()
+    clock = iter([1000.0, 1042.3])
+    with patch.object(climate, "_monotonic", lambda: next(clock)):
+        async_fire_time_changed(hass, utcnow() + climate.SCAN_INTERVAL)
+        await hass.async_block_till_done()
+    (line,) = _timing_lines(caplog)
+    assert line == "climate update: live, relogin no, 42.3 s"
 
 
 async def test_an_unexpected_reply_in_a_relogin_still_propagates(

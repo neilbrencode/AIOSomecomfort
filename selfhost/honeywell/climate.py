@@ -52,6 +52,7 @@ from .const import (
 # One line per climate update (fork issue #5): the outcome, whether it
 # re-logged in, and how long it took. No IDs, names or messages.
 _TIMING_LOG = logging.getLogger(f"{__package__}.timing")
+_monotonic = time.monotonic  # the update timer's clock, patched in tests
 
 MODE_PERMANENT_HOLD = 2
 MODE_TEMPORARY_HOLD = 1
@@ -614,7 +615,7 @@ class HoneywellUSThermostat(ClimateEntity):
 
     async def async_update(self) -> None:
         """Get the latest state from the service, and log one timing line."""
-        start = time.monotonic()
+        start = _monotonic()
         update = {"outcome": None, "relogin": False}
         try:
             await self._async_update(update)
@@ -629,7 +630,7 @@ class HoneywellUSThermostat(ClimateEntity):
                 "climate update: %s, relogin %s, %.1f s",
                 outcome,
                 "yes" if update["relogin"] else "no",
-                time.monotonic() - start,
+                _monotonic() - start,
             )
 
     async def _async_update(self, update: dict) -> None:

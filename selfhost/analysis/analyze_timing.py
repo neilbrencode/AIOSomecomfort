@@ -33,8 +33,12 @@ Rules, as the plan fixes them:
   (``200 application/json TimeoutError after ...``) counts as that exception.
 - Late-update warnings count only for the honeywell climate platform.
 - One thermostat only: the lines can't tell thermostats apart, so a
-  discovery line showing more than one gives no verdict. Without the
-  availability history, there is no verdict either.
+  discovery line showing more than one gives no verdict.
+- Each threshold is a check (pass, fail or unknown). Missing climate update
+  lines, missing history, or a history that starts after the timing lines
+  make a check unknown, and the verdict incomplete.
+- 45 s is not judged: the share of slow replies usable by 45 s is shown, but
+  choosing 45 s needs its own run at 45 s.
 """
 
 from __future__ import annotations
@@ -98,6 +102,8 @@ class Report:
         default_factory=list
     )
     have_history: bool = False
+    history_start: dt.datetime | None = None
+    first_line: dt.datetime | None = None
     max_devices: int = 0
 
 
@@ -108,6 +114,9 @@ def parse(lines, history=None) -> Report:
         if not m:
             continue
         when, logger, message = _time(m.group(1)), m.group(2), m.group(3)
+        timing = logger == "somecomfort.timing" or logger.endswith("honeywell.timing")
+        if timing and (report.first_line is None or when < report.first_line):
+            report.first_line = when
         if LATE in message:
             report.late += 1
         elif logger == "somecomfort.timing":
@@ -168,6 +177,7 @@ def parse(lines, history=None) -> Report:
             update.request = candidates[0]
     if history:  # an empty export is no evidence of availability
         report.have_history = True
+        report.history_start = min(_time(h["last_changed"]) for h in history)
         down = None
         for state in sorted(history, key=lambda s: s["last_changed"]):
             when = _time(state["last_changed"])
@@ -233,39 +243,65 @@ def summarize(report: Report) -> dict:
             (name, outcome, seconds) for _, name, outcome, seconds in report.stages
         ],
     }
+    # Each threshold is a check: pass, fail, or unknown when its evidence is
+    # missing. Any unknown makes the verdict incomplete, never a pass or fail.
+    checks: dict[str, str] = {}
+    if not report.updates:
+        checks["usable recovery by 60 s"] = (
+            "unknown: no climate update lines (is custom_components.honeywell.timing"
+            " at debug?)"
+        )
+        checks["live share"] = checks["usable recovery by 60 s"]
+        checks["gaps between usable replies"] = checks["usable recovery by 60 s"]
+    else:
+        checks["usable recovery by 60 s"] = (
+            "pass" if n and usable_60 >= 0.9 * n else "fail"
+        )
+        checks["live share"] = "pass" if live_share >= 0.95 else "fail"
+        checks["gaps between usable replies"] = (
+            "pass" if summary["gaps over 6 minutes"] == 0 else "fail"
+        )
+    if not report.have_history:
+        checks["availability"] = "unknown: no availability history given"
+    elif report.first_line is not None and report.history_start > report.first_line:
+        checks["availability"] = "unknown: the history starts after the timing lines do"
+    else:
+        checks["availability"] = "fail" if report.unavailable else "pass"
+    summary["checks"] = checks
+    # Shown for interest only: judging 45 s would mean re-checking live share
+    # and gaps without the 45-60 s replies, so it needs its own run at 45 s.
+    summary["usable recovery by 45 s, share of denominator"] = (
+        round(usable_45 / n, 3) if n else None
+    )
     if report.max_devices > 1:
         verdict = (
             "not supported: more than one thermostat; the timing lines can't tell"
             " them apart"
         )
-    elif not report.have_history:
-        verdict = "incomplete: no availability history given"
+    elif any(v.startswith("unknown") for v in checks.values()):
+        verdict = "incomplete: " + "; ".join(
+            f"{k} {v}" for k, v in checks.items() if v.startswith("unknown")
+        )
     elif n < 100:
         verdict = "inconclusive: fewer than 100 requests took 30.1 s or more"
+    elif all(v == "pass" for v in checks.values()):
+        verdict = "60/90 works"
     else:
-        works = (
-            usable_60 >= 0.9 * n
-            and live_share >= 0.95
-            and summary["gaps over 6 minutes"] == 0
-            and not report.unavailable
+        verdict = "60/90 does not meet the thresholds: " + ", ".join(
+            k for k, v in checks.items() if v == "fail"
         )
-        verdict = "60/90 works" if works else "60/90 does not meet the thresholds"
-        # 45 s is judged only when everything else held: otherwise the run
-        # failed for reasons a shorter timeout wouldn't fix.
-        if works and usable_45 >= 0.9 * n:
-            verdict += "; 45 s would be enough"
     summary["verdict"] = verdict
     return summary
 
 
 def main(argv: list[str]) -> int:
-    with open(argv[1], encoding="utf-8", errors="replace") as f:
-        lines = f.readlines()
     history = None
     if len(argv) > 2:
         with open(argv[2], encoding="utf-8") as f:
             history = json.load(f)
-    for key, value in summarize(parse(lines, history)).items():
+    with open(argv[1], encoding="utf-8", errors="replace") as f:
+        report = parse(f, history)
+    for key, value in summarize(report).items():
         print(f"{key}: {value}")
     return 0
 

@@ -183,30 +183,40 @@ class TestVerdict(unittest.TestCase):
             history = [{"state": "heat", "last_changed": _at(0)}]
         return analyze_timing.summarize(analyze_timing.parse(lines, history))
 
-    def test_works_and_45_is_enough(self):
-        """100 slow requests, all usable by 45 s, all live: both pass."""
-        self.assertEqual(
-            self._summary()["verdict"], "60/90 works; 45 s would be enough"
-        )
+    def test_works_with_all_replies_usable_by_45_s(self):
+        """100 slow requests, all usable by 45 s, all live: works; 45 s share 1.0."""
+        summary = self._summary()
+        self.assertEqual(summary["verdict"], "60/90 works")
+        self.assertEqual(summary["usable recovery by 45 s, share of denominator"], 1.0)
 
-    def test_works_but_45_is_not_enough(self):
-        """Usable by 60 s but after 45 s."""
-        self.assertEqual(self._summary(slow=50.0)["verdict"], "60/90 works")
+    def test_works_with_replies_after_45_s(self):
+        """Usable by 60 s but after 45 s: works; 45 s share 0.0, not judged."""
+        summary = self._summary(slow=50.0)
+        self.assertEqual(summary["verdict"], "60/90 works")
+        self.assertEqual(summary["usable recovery by 45 s, share of denominator"], 0.0)
 
     def test_recovery_under_90_percent_fails(self):
         """12 timeouts of 112 slow: 89% recovered, live share still 97%."""
         summary = self._summary(slow=50.0, fast=300, timeouts=12)
-        self.assertEqual(summary["verdict"], "60/90 does not meet the thresholds")
+        self.assertEqual(
+            summary["verdict"],
+            "60/90 does not meet the thresholds: usable recovery by 60 s",
+        )
 
     def test_live_share_under_95_percent_fails(self):
         """All slow requests recovered, but 10 of 110 updates had no live data."""
         summary = self._summary(no_live=10)
-        self.assertEqual(summary["verdict"], "60/90 does not meet the thresholds")
+        self.assertEqual(
+            summary["verdict"], "60/90 does not meet the thresholds: live share"
+        )
 
     def test_a_gap_over_6_minutes_fails(self):
         """Everything else passes; one 400 s gap between usable replies."""
         summary = self._summary(gap=True)
-        self.assertEqual(summary["verdict"], "60/90 does not meet the thresholds")
+        self.assertEqual(
+            summary["verdict"],
+            "60/90 does not meet the thresholds: gaps between usable replies",
+        )
 
     def test_an_unavailable_period_fails(self):
         """Everything else passes; the recorded history has one unavailable period."""
@@ -216,7 +226,9 @@ class TestVerdict(unittest.TestCase):
             {"state": "heat", "last_changed": _at(600)},
         ]
         summary = self._summary(history=history)
-        self.assertEqual(summary["verdict"], "60/90 does not meet the thresholds")
+        self.assertEqual(
+            summary["verdict"], "60/90 does not meet the thresholds: availability"
+        )
 
     def test_no_history_gives_no_verdict(self):
         """Without availability history, the result can't be judged."""
@@ -225,6 +237,27 @@ class TestVerdict(unittest.TestCase):
             lines += _poll(100 + 90 * i, 40.0)
         summary = analyze_timing.summarize(analyze_timing.parse(lines))
         self.assertTrue(summary["verdict"].startswith("incomplete"))
+
+    def test_no_update_lines_gives_no_verdict(self):
+        """Request lines but no climate update lines: usable recovery is unknown."""
+        lines = [
+            _lib(100 + 90 * i, f"{REQ} -> 200 application/json, 40.0 s")
+            for i in range(100)
+        ]
+        history = [{"state": "heat", "last_changed": _at(0)}]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines, history))
+        self.assertTrue(summary["verdict"].startswith("incomplete"))
+        self.assertIn("no climate update lines", summary["verdict"])
+
+    def test_a_history_starting_after_the_lines_gives_no_verdict(self):
+        """Yesterday's or a later export doesn't cover this run."""
+        lines = []
+        for i in range(100):
+            lines += _poll(100 + 90 * i, 40.0)
+        history = [{"state": "heat", "last_changed": _at(50_000)}]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines, history))
+        self.assertTrue(summary["verdict"].startswith("incomplete"))
+        self.assertIn("history starts after", summary["verdict"])
 
     def test_an_empty_history_gives_no_verdict(self):
         """An empty export (wrong entity, nothing recorded) is no evidence."""
