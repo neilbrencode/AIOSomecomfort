@@ -212,7 +212,7 @@ async def test_auth_failure_with_a_saved_list_asks_to_reauthenticate(
 
 @patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
 async def test_a_complete_empty_account_removes_the_saved_list(
-    hass: HomeAssistant, config_entry, client, location, hass_storage
+    hass: HomeAssistant, config_entry, client, hass_storage
 ) -> None:
     """No thermostats on a complete answer: no-devices error, and no stale list."""
     _store(hass_storage, config_entry, SAVED)
@@ -251,12 +251,21 @@ async def test_an_incomplete_portal_answer_keeps_the_saved_list(
 async def test_check_equal_does_not_reload(
     hass: HomeAssistant, config_entry, client, hass_storage
 ) -> None:
-    """The background check finds the same list: nothing happens."""
-    _store(hass_storage, config_entry, SAVED)
-    client.get_location_list.return_value = [dict(SAVED[0])]
+    """The check finds the same thermostats in a different order: no reload."""
+    two = [
+        {"LocationID": 1, "Devices": [{"DeviceID": 11}, {"DeviceID": 12}]},
+        {"LocationID": 2, "Devices": [{"DeviceID": 21}]},
+    ]
+    _store(hass_storage, config_entry, two)
+    client.get_location_list.return_value = [
+        {"LocationID": 2, "Devices": [{"DeviceID": 21}]},
+        {"LocationID": 1, "Devices": [{"DeviceID": 12}, {"DeviceID": 11}]},
+    ]
     with patch.object(hass.config_entries, "async_schedule_reload") as reload:
         await _setup(hass, config_entry)
+    client.get_location_list.assert_awaited_once()
     reload.assert_not_called()
+    assert _saved(hass_storage, config_entry)["locations"] == two
 
 
 @patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
