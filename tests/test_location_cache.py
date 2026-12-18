@@ -1,6 +1,7 @@
 """Tests for building discovery from a saved location list."""
 
 import asyncio
+import datetime
 import json
 import unittest
 
@@ -189,6 +190,9 @@ class PortalTestCase(unittest.IsolatedAsyncioTestCase):
         return client
 
     async def _page(self, request):
+        override = getattr(self, "_page_override", None)
+        if override is not None:
+            return await override(request)
         page = int(request.query["page"])
         self.requests.append(("page", page))
         if page in self.page_responses:
@@ -261,6 +265,49 @@ class TestLocationListSnapshot(PortalTestCase):
         self.assertEqual(sorted(self.client.locations_by_id), [1, 2])
         self.assertIsNotNone(self.client.default_device)
 
+    async def test_a_replacement_failing_partway_publishes_nothing(self):
+        """The first location builds, the second's device fails: nothing changes."""
+        self.pages = [[_location(1, _device(10)), _location(2, _device(20))]]
+        await self.within_watchdog(self.client.discover())
+        before = self.client.location_list
+        self.pages = [[_location(3, _device(30)), _location(4, _device(40))]]
+        real = self.client.get_thermostat_data
+
+        async def fail_on_40(device_id):
+            if device_id == 40:
+                raise UnauthorizedError("401")
+            return await real(device_id)
+
+        self.client.get_thermostat_data = fail_on_40
+        with self.assertRaises(UnauthorizedError):
+            await self.within_watchdog(self.client.discover(replace=True))
+        self.assertEqual(sorted(self.client.locations_by_id), [1, 2])
+        self.assertEqual(self.client.location_list, before)
+
+    async def test_a_plain_discovery_never_undoes_a_replacement(self):
+        """A plain discover() finishing after a replacement doesn't restore its locations."""
+        self.pages = [[_location(1, _device(10)), _location(2, _device(20))]]
+        await self.within_watchdog(self.client.discover())
+        paused = asyncio.Event()
+        release = asyncio.Event()
+        real_page = self._page
+
+        async def slow_page(request):
+            paused.set()
+            await release.wait()
+            return await real_page(request)
+
+        self._page_override = slow_page
+        plain = asyncio.ensure_future(self.client.discover())
+        await self.within_watchdog(paused.wait())
+        self._page_override = None
+        await self.within_watchdog(self.client.discover(location_list=[], replace=True))
+        self.assertEqual(self.client.locations_by_id, {})
+        self.pages = []
+        release.set()
+        await self.within_watchdog(plain)
+        self.assertEqual(self.client.locations_by_id, {})
+
     async def test_a_failed_discovery_leaves_it_unchanged(self):
         """The snapshot is committed only when discover() returns."""
         await self.within_watchdog(self.client.discover())
@@ -322,6 +369,7 @@ class TestDiscoverFromSavedList(PortalTestCase):
             expected,
         )
         self.assertEqual(list(cached.locations_by_id), [1, 2])
+        self.assertEqual(cached.location_list, saved)
         self.assertEqual(
             [r[1] for r in self.requests if r[0] == "device"], ["10", "11", "20"]
         )
@@ -385,6 +433,16 @@ class TestHasLiveData(PortalTestCase):
 
 class TestHasLiveDataAfterAFailure(PortalTestCase):
     """has_live_data describes the last refresh, even one that raised."""
+
+    async def test_a_rate_limited_refresh_clears_it(self):
+        """Live, then the login cooldown blocks the next refresh: no longer live."""
+        await self.within_watchdog(self.client.discover())
+        device = self.client.default_device
+        self.assertTrue(device.has_live_data)
+        self.client._next_login += datetime.timedelta(hours=1)
+        with self.assertRaises(aiosomecomfort.APIRateLimited):
+            await self.within_watchdog(device.refresh())
+        self.assertFalse(device.has_live_data)
 
     async def test_a_refresh_that_raises_clears_it(self):
         """Live, then a 401 on the next refresh: no longer live."""

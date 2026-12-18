@@ -57,11 +57,11 @@ class Device(object):
 
     async def refresh(self) -> None:
         """Refresh the Honeywell device data."""
+        self._live_reply = False
         if self._client.next_login > datetime.datetime.now(datetime.timezone.utc):
             raise APIRateLimited(
                 f"Rate limit on login: Waiting {self._client.next_login - datetime.datetime.now(datetime.timezone.utc)}"
             )
-        self._live_reply = False
         data = await self._client.get_thermostat_data(self.deviceid)
         _LOG.debug("Refresh data %s", data)
         self._live_reply = (
