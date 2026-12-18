@@ -67,7 +67,21 @@ class TestNormalizeLocationList(unittest.TestCase):
 
     def test_invalid_ids_are_dropped_and_mark_the_list_incomplete(self):
         """Booleans, URL characters, zero, negatives and oversized IDs are refused."""
-        for bad in (True, "1/2", "?", "#x", "", "1" * 21, 10**20, 0, -5, 1.5, None):
+        for bad in (
+            True,
+            "1/2",
+            "?",
+            "#x",
+            "",
+            "0",
+            "000",
+            "1" * 21,
+            10**20,
+            0,
+            -5,
+            1.5,
+            None,
+        ):
             with self.subTest(location_id=bad):
                 entries, complete = normalize_location_list([_location(bad)])
                 self.assertEqual(entries, [])
@@ -458,6 +472,8 @@ class TestHasLiveData(PortalTestCase):
         string_zero["success"] = "0"
         numeric_one = _live_reply()
         numeric_one["success"] = 1
+        float_one = _live_reply()
+        float_one["success"] = 1.0
         devices = await self._devices(
             {
                 "10": failed,
@@ -469,8 +485,10 @@ class TestHasLiveData(PortalTestCase):
                 "16": string_false,
                 "17": string_zero,
                 "18": numeric_one,
+                "19": float_one,
             }
         )
+        self.assertFalse(devices[19].has_live_data)
         self.assertFalse(devices[16].has_live_data)
         self.assertFalse(devices[17].has_live_data)
         self.assertTrue(devices[18].has_live_data)

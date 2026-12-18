@@ -26,7 +26,12 @@ def _valid_id(value) -> bool:
     if isinstance(value, int):
         return 0 < value < 10**MAX_ID_DIGITS
     if isinstance(value, str):
-        return 0 < len(value) <= MAX_ID_DIGITS and value.isascii() and value.isdigit()
+        return (
+            0 < len(value) <= MAX_ID_DIGITS
+            and value.isascii()
+            and value.isdigit()
+            and int(value) > 0
+        )
     return False
 
 
@@ -338,6 +343,7 @@ class AIOSomeComfort(object):
                 )
 
             if resp.content_type != "application/json":
+                resp.release()  # the body is never read
                 if strict:
                     raise UnexpectedResponse(
                         f"Location page {page} is {resp.content_type}, not JSON."
