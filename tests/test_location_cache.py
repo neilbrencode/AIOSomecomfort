@@ -324,6 +324,13 @@ class TestLocationListSnapshot(PortalTestCase):
         self.assertEqual(list(self.client.locations_by_id), [1])
         self.assertIsNone(self.client.location_list)
 
+    async def test_a_location_that_builds_but_fails_normalization_makes_it_none(self):
+        """LocationID 0 builds as today but isn't a valid ID: nothing to save."""
+        self.pages = [[_location(1, _device(10)), _location(0)]]
+        await self.within_watchdog(self.client.discover())
+        self.assertEqual(sorted(self.client.locations_by_id), [0, 1])
+        self.assertIsNone(self.client.location_list)
+
     async def test_a_skipped_page_makes_it_none(self):
         """Page 2 as HTML: page 1's location is still found, but nothing to save."""
         self.pages = [[_location(1, _device(10))], [], []]
@@ -422,9 +429,22 @@ class TestHasLiveData(PortalTestCase):
         failed["success"] = False
         missing = _live_reply()
         del missing["latestData"]
+        empty = _live_reply()
+        empty["latestData"] = {}
+        no_ui = _live_reply()
+        no_ui["latestData"]["uiData"] = {}
         devices = await self._devices(
-            {"10": failed, "11": None, "12": missing, "13": _live_reply()}
+            {
+                "10": failed,
+                "11": None,
+                "12": missing,
+                "13": _live_reply(),
+                "14": empty,
+                "15": no_ui,
+            }
         )
+        self.assertFalse(devices[14].has_live_data)
+        self.assertFalse(devices[15].has_live_data)
         self.assertFalse(devices[10].has_live_data)
         self.assertFalse(devices[11].has_live_data)
         self.assertFalse(devices[12].has_live_data)

@@ -64,10 +64,13 @@ class Device(object):
             )
         data = await self._client.get_thermostat_data(self.deviceid)
         _LOG.debug("Refresh data %s", data)
+        latest = data.get("latestData") if isinstance(data, dict) else None
         live = (
             isinstance(data, dict)
             and bool(data.get("success"))
-            and isinstance(data.get("latestData"), dict)
+            and isinstance(latest, dict)
+            and isinstance(latest.get("uiData"), dict)
+            and len(latest["uiData"]) > 0
         )
         if data is not None:
             if not data.get("success"):
@@ -89,8 +92,11 @@ class Device(object):
     def has_live_data(self) -> bool:
         """Whether the last refresh completed with a successful reply and data.
 
-        False while a refresh is under way and after one that raised.  This is
-        the bar a thermostat on the account meets during discovery.
+        Data means a non-empty ``uiData`` block, which every thermostat reply
+        carries.  False while a refresh is under way and after one that
+        raised.  With overlapping refreshes of one device, it describes the
+        most recent one to finish.  This is the bar a thermostat on the
+        account meets during discovery.
         It does not check individual fields, which vary with the equipment.
         """
         return self._live_reply
