@@ -43,6 +43,7 @@ class Device(object):
         self._name = None
         self._alive = None
         self._commslost = None
+        self._live_reply = False
 
     @classmethod
     async def from_location_response(cls, client, location, response) -> Device:
@@ -62,6 +63,11 @@ class Device(object):
             )
         data = await self._client.get_thermostat_data(self.deviceid)
         _LOG.debug("Refresh data %s", data)
+        self._live_reply = (
+            isinstance(data, dict)
+            and bool(data.get("success"))
+            and isinstance(data.get("latestData"), dict)
+        )
         if data is not None:
             if not data.get("success"):
                 _LOG.error("API reported failure to query device %s", self.deviceid)
@@ -75,6 +81,15 @@ class Device(object):
             ):
                 self._gdata = await self._client.get_data(self.deviceid)
             self._last_refresh = time.time()
+
+    @property
+    def has_live_data(self) -> bool:
+        """Whether the last refresh got a successful reply with thermostat data.
+
+        This is the bar a thermostat on the account meets during discovery.
+        It does not check individual fields, which vary with the equipment.
+        """
+        return self._live_reply
 
     @property
     def deviceid(self) -> str:

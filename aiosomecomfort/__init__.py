@@ -1,4 +1,5 @@
 from __future__ import annotations
+import copy
 import datetime
 import functools
 import logging
@@ -15,6 +16,78 @@ AUTH_COOKIE = ".ASPXAUTH_TRUEHOME"
 DOMAIN = "mytotalconnectcomfort.com"
 MIN_LOGIN_TIME = datetime.timedelta(minutes=10)
 MAX_LOGIN_ATTEMPTS = 3
+MAX_ID_DIGITS = 20
+
+
+def _valid_id(value) -> bool:
+    """Whether value is a location or device ID that is safe to put in a URL."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return 0 < value < 10**MAX_ID_DIGITS
+    if isinstance(value, str):
+        return 0 < len(value) <= MAX_ID_DIGITS and value.isascii() and value.isdigit()
+    return False
+
+
+def normalize_location_list(raw) -> tuple[list[dict], bool]:
+    """Reduce location entries to the fields discovery needs.
+
+    Returns the entries and whether the input was complete: False if any
+    location or device was dropped.  A location keeps only ``LocationID`` and
+    ``Devices``; a device only ``DeviceID``, ``MacID`` and ``Name``.  IDs must
+    be positive integers or strings of digits (``_valid_id``).  For duplicate
+    IDs the last entry wins, keeping the first one's position, as
+    ``locations_by_id`` and ``devices_by_id`` do.  The result is a new list
+    of plain JSON types.
+    """
+    if not isinstance(raw, list):
+        return [], False
+    complete = True
+    locations: dict = {}
+    for entry in raw:
+        if (
+            not isinstance(entry, dict)
+            or not _valid_id(entry.get("LocationID"))
+            or not isinstance(entry.get("Devices"), list)
+        ):
+            complete = False
+            continue
+        devices: dict = {}
+        for device in entry["Devices"]:
+            if not isinstance(device, dict) or not _valid_id(device.get("DeviceID")):
+                complete = False
+                continue
+            kept = {"DeviceID": device["DeviceID"]}
+            for key in ("MacID", "Name"):
+                if isinstance(device.get(key), str):
+                    kept[key] = device[key]
+            devices[device["DeviceID"]] = kept
+        locations[entry["LocationID"]] = {
+            "LocationID": entry["LocationID"],
+            "Devices": list(devices.values()),
+        }
+    return list(locations.values()), complete
+
+
+def canonical_location_list(entries: list[dict]) -> list[dict]:
+    """Sort normalized entries so that equal inventories compare equal."""
+
+    def key(value):
+        return (type(value).__name__, str(value))
+
+    return sorted(
+        (
+            {
+                **location,
+                "Devices": sorted(
+                    location["Devices"], key=lambda device: key(device["DeviceID"])
+                ),
+            }
+            for location in entries
+        ),
+        key=lambda location: key(location["LocationID"]),
+    )
 
 
 def _convert_errors(fn):
@@ -51,6 +124,7 @@ class AIOSomeComfort(object):
             "Accept-Encoding": "gzip, deflate",
         }
         self._locations = {}
+        self._location_list = None
         self._baseurl = f"https://{DOMAIN}"
         self._null_cookie_count = 0
         self._next_login = datetime.datetime.now(datetime.timezone.utc)
@@ -216,7 +290,21 @@ class AIOSomeComfort(object):
         return await self._request_json("post", *args, **kwargs)
 
     async def _get_locations(self) -> list:
+        json_responses, _ = await self._fetch_location_pages()
+        if len(json_responses) > 0:
+            return json_responses
+        return None
+
+    async def _fetch_location_pages(self, strict: bool = False) -> tuple[list, bool]:
+        """Fetch the location pages; return the entries and whether all pages were used.
+
+        Lenient (discovery): a page that isn't a JSON list is used as today
+        (skipped, or extended as given) and marks the result incomplete.
+        Strict (``get_location_list``): such a page raises
+        ``UnexpectedResponse``.  Status handling is the same in both.
+        """
         json_responses: list = []
+        complete = True
         url = f"{self._baseurl}/portal/Location/GetLocationListData/"
         for page in range(1, 5):  # pages 1 - 4
             params = {"page": page, "filter": ""}
@@ -249,12 +337,44 @@ class AIOSomeComfort(object):
                     f"Unexpected status fetching locations: {resp.status}."
                 )
 
-            if resp.content_type == "application/json":
-                json_responses.extend(await resp.json())
+            if resp.content_type != "application/json":
+                if strict:
+                    raise UnexpectedResponse(
+                        f"Location page {page} is {resp.content_type}, not JSON."
+                    )
+                complete = False
+                continue
 
-        if len(json_responses) > 0:
-            return json_responses
-        return None
+            try:
+                page_locations = await resp.json()
+            except ValueError as ex:
+                if strict:
+                    raise UnexpectedResponse(
+                        f"Location page {page} is not valid JSON."
+                    ) from ex
+                raise
+            if not isinstance(page_locations, list):
+                if strict:
+                    raise UnexpectedResponse(f"Location page {page} is not a list.")
+                complete = False
+            json_responses.extend(page_locations)
+
+        return json_responses, complete
+
+    @_convert_errors
+    async def get_location_list(self) -> list[dict]:
+        """Fetch the account's locations and devices, without building devices.
+
+        Returns the same normalized entries as ``location_list``.  Strict: a
+        page that isn't a JSON list, or any malformed record, raises
+        ``UnexpectedResponse`` instead of being skipped, so an incomplete
+        answer is never mistaken for the account's inventory.
+        """
+        raw, _ = await self._fetch_location_pages(strict=True)
+        entries, complete = normalize_location_list(raw)
+        if not complete:
+            raise UnexpectedResponse("The location list has a malformed record.")
+        return entries
 
     async def get_data(self, thermostat_id: str) -> str:
         """Get device total data structure."""
@@ -302,21 +422,50 @@ class AIOSomeComfort(object):
             raise APIError("API rejected thermostat settings")
 
     @_convert_errors
-    async def discover(self) -> None:
-        """Discover devices on the account."""
-        raw_locations = await self._get_locations()
-        if raw_locations is not None:
-            for raw_location in raw_locations:
-                try:
-                    location = await Location.from_api_response(self, raw_location)
-                except KeyError as ex:
-                    _LOG.exception(
-                        "Failed to process location `%s`: missing %s element",
-                        raw_location.get("LocationID", "unknown"),
-                        ex.args[0],
-                    )
-                else:
-                    self._locations[location.locationid] = location
+    async def discover(
+        self, location_list: list | None = None, *, replace: bool = False
+    ) -> None:
+        """Discover devices on the account.
+
+        With ``location_list`` (entries saved from ``location_list``), build
+        the locations from it instead of fetching them: no location request
+        is made, and each device still makes its first refresh.  With
+        ``replace``, locations from earlier calls are dropped first;
+        otherwise they are kept, as before.
+        """
+        if replace:
+            self._locations = {}
+        if location_list is None:
+            raw_locations, complete = await self._fetch_location_pages()
+        else:
+            raw_locations, complete = normalize_location_list(location_list)
+        built = []
+        for raw_location in raw_locations:
+            try:
+                location = await Location.from_api_response(self, raw_location)
+            except KeyError as ex:
+                _LOG.exception(
+                    "Failed to process location `%s`: missing %s element",
+                    raw_location.get("LocationID", "unknown"),
+                    ex.args[0],
+                )
+                complete = False
+            else:
+                self._locations[location.locationid] = location
+                built.append(raw_location)
+        entries, built_complete = normalize_location_list(built)
+        self._location_list = entries if complete and built_complete else None
+
+    @property
+    def location_list(self) -> list[dict] | None:
+        """The locations the last successful ``discover()`` built, for saving.
+
+        Normalized entries (see ``normalize_location_list``), as a new copy on
+        every read.  None before a successful discovery, and None when that
+        discovery skipped a page or a record: an incomplete list is never
+        offered for saving.  It is not cleared by a failed discovery.
+        """
+        return copy.deepcopy(self._location_list)
 
     @property
     def locations_by_id(self) -> dict:
