@@ -1,0 +1,141 @@
+{
+    "config": {
+        "error": {
+            "cannot_connect": "Nepoda\u0159ilo se p\u0159ipojit",
+            "invalid_auth": "Neplatn\u00e9 ov\u011b\u0159en\u00ed"
+        },
+        "step": {
+            "reauth_confirm": {
+                "data": {
+                    "password": "Heslo",
+                    "username": "U\u017eivatelsk\u00e9 jm\u00e9no"
+                },
+                "description": "Integrace Honeywell pot\u0159ebuje znovu ov\u011b\u0159it v\u00e1\u0161 \u00fa\u010det",
+                "title": "Platnost ov\u011b\u0159en\u00ed pro {name} vypr\u0161ela"
+            },
+            "user": {
+                "data": {
+                    "password": "Heslo",
+                    "username": "U\u017eivatelsk\u00e9 jm\u00e9no"
+                },
+                "description": "Zadejte p\u0159ihla\u0161ovac\u00ed \u00fadaje pou\u017eit\u00e9 k p\u0159ihl\u00e1\u0161en\u00ed na mytotalconnectcomfort.com."
+            }
+        }
+    },
+    "entity": {
+        "climate": {
+            "honeywell": {
+                "state_attributes": {
+                    "preset_mode": {
+                        "state": {
+                            "away": "Pry\u010d",
+                            "hold": "Dr\u017eet",
+                            "none": "\u017d\u00e1dn\u00fd"
+                        }
+                    }
+                }
+            }
+        },
+        "humidifier": {
+            "dehumidifier": {
+                "name": "Odvlh\u010dova\u010d"
+            },
+            "humidifier": {
+                "name": "Zvlh\u010dova\u010d"
+            }
+        },
+        "sensor": {
+            "outdoor_humidity": {
+                "name": "Venkovn\u00ed vlhkost"
+            },
+            "outdoor_temperature": {
+                "name": "Venkovn\u00ed teplota"
+            }
+        },
+        "switch": {
+            "emergency_heat": {
+                "name": "Nouzov\u00e9 vyt\u00e1p\u011bn\u00ed"
+            }
+        }
+    },
+    "exceptions": {
+        "away_mode_failed": {
+            "message": "Nastaven\u00ed re\u017eimu Pry\u010d selhalo"
+        },
+        "fan_mode_failed": {
+            "message": "Honeywell nemohl nastavit re\u017eim ventil\u00e1toru"
+        },
+        "hold_until_invalid_mode": {
+            "message": "Honeywell nem\u016f\u017ee nastavit do\u010dasn\u00e9 udr\u017een\u00ed, pokud je syst\u00e9mov\u00fd re\u017eim {mode}"
+        },
+        "hold_until_invalid_temperature": {
+            "message": "Do\u010dasn\u00e9 udr\u017een\u00ed teploty Honeywell {temperature} nen\u00ed platn\u00e9. Akceptovan\u00fd rozsah je {min_temp} na {max_temp}."
+        },
+        "hold_until_invalid_time": {
+            "message": "Do\u010dasn\u00e9 udr\u017een\u00ed Honeywell mus\u00ed skon\u010dit za \u010dtvrt hodiny"
+        },
+        "hold_until_temperature_mode": {
+            "message": "Honeywell nem\u016f\u017ee nastavit teplotu do\u010dasn\u00e9ho udr\u017een\u00ed, pokud je syst\u00e9m v re\u017eimu {mode}"
+        },
+        "no_devices_found": {
+            "message": "Nebyla nalezena \u017e\u00e1dn\u00e1 za\u0159\u00edzen\u00ed Honeywell"
+        },
+        "set_hold_failed": {
+            "message": "Honeywell nemohl nastavit trval\u00e9 blokov\u00e1n\u00ed"
+        },
+        "set_hold_until_failed": {
+            "message": "Honeywell nemohl nastavit do\u010dasn\u00e9 udr\u017een\u00ed"
+        },
+        "set_mode_failed": {
+            "message": "Honeywellu vr\u00e1cen neplatn\u00fd syst\u00e9mov\u00fd re\u017eim {mode}"
+        },
+        "stop_hold_failed": {
+            "message": "Honeywell nemohl zastavit re\u017eim Dr\u017eet"
+        },
+        "switch_failed_off": {
+            "message": "Honeywell nemohl vypnout nouzov\u00fd re\u017eim vyt\u00e1p\u011bn\u00ed."
+        },
+        "switch_failed_on": {
+            "message": "Honeywell nemohl nastavit re\u017eim syst\u00e9mu na re\u017eim nouzov\u00e9ho vyt\u00e1p\u011bn\u00ed."
+        },
+        "sys_mode_failed": {
+            "message": "Honeywell nemohl nastavit syst\u00e9mov\u00fd re\u017eim"
+        },
+        "temp_failed": {
+            "message": "Selhalo nastaven\u00ed teploty"
+        },
+        "temp_failed_range": {
+            "message": "Selhalo nastaven\u00ed teploty Honeywell. Teplota je mimo rozsah. Re\u017eim: {mode}, teplota oh\u0159evu: {heat}, teplota chlazen\u00ed: {cool}"
+        },
+        "temp_failed_value": {
+            "message": "Selhalo nastaven\u00ed teploty. Neplatn\u00e1 teplota {temperature}"
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "data": {
+                    "away_cool_temperature": "Teplota chlazen\u00ed v re\u017eimu Pry\u010d",
+                    "away_heat_temperature": "Teplota vyt\u00e1p\u011bn\u00ed v re\u017eimu Pry\u010d"
+                },
+                "description": "Dal\u0161\u00ed volby nastaven\u00ed Honeywell. Teploty jsou nastaveny ve stupn\u00edch Fahrenheita."
+            }
+        }
+    },
+    "services": {
+        "set_hold_until": {
+            "description": "Nastav\u00ed do\u010dasn\u00e9 udr\u017een\u00ed, kter\u00e9 kon\u010d\u00ed v dan\u00e9m \u010dase.",
+            "fields": {
+                "temperature": {
+                    "description": "C\u00edlov\u00e1 teplota b\u011bhem udr\u017een\u00ed. Pokud se toto pol\u00ed\u010dko vynech\u00e1, bude udr\u017eov\u00e1na aktu\u00e1ln\u00ed c\u00edlov\u00e1 teplota. Nelze pou\u017e\u00edt, pokud je syst\u00e9m v automatick\u00e9m re\u017eimu.",
+                    "name": "Teplota"
+                },
+                "until": {
+                    "description": "\u010cas na hodin\u00e1ch termostatu, kdy kon\u010d\u00ed udr\u017een\u00ed teploty. Mus\u00ed b\u00fdt nastaveno na \u010dtvrt hodiny.",
+                    "name": "Dokud"
+                }
+            },
+            "name": "Udr\u017eet, dokud"
+        }
+    }
+}

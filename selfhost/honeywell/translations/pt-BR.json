@@ -1,0 +1,140 @@
+{
+    "config": {
+        "error": {
+            "cannot_connect": "Falha ao conectar",
+            "invalid_auth": "Autentica\u00e7\u00e3o inv\u00e1lida"
+        },
+        "step": {
+            "reauth_confirm": {
+                "data": {
+                    "password": "Senha",
+                    "username": "Usu\u00e1rio"
+                },
+                "description": "A integra\u00e7\u00e3o Honeywell precisa autenticar novamente sua conta",
+                "title": "Autentica\u00e7\u00e3o expirada para {name}"
+            },
+            "user": {
+                "data": {
+                    "password": "Senha",
+                    "username": "Usu\u00e1rio"
+                }
+            }
+        }
+    },
+    "entity": {
+        "climate": {
+            "honeywell": {
+                "state_attributes": {
+                    "preset_mode": {
+                        "state": {
+                            "away": "Ausente",
+                            "hold": "Manter",
+                            "none": "Nenhum"
+                        }
+                    }
+                }
+            }
+        },
+        "humidifier": {
+            "dehumidifier": {
+                "name": "Desumidificador"
+            },
+            "humidifier": {
+                "name": "Umidificador"
+            }
+        },
+        "sensor": {
+            "outdoor_humidity": {
+                "name": "Umidade externa"
+            },
+            "outdoor_temperature": {
+                "name": "Temperatura externa"
+            }
+        },
+        "switch": {
+            "emergency_heat": {
+                "name": "Aquecimento de emerg\u00eancia"
+            }
+        }
+    },
+    "exceptions": {
+        "away_mode_failed": {
+            "message": "Falha ao definir o modo ausente da Honeywell"
+        },
+        "fan_mode_failed": {
+            "message": "A Honeywell n\u00e3o p\u00f4de definir o modo do ventilador"
+        },
+        "hold_until_invalid_mode": {
+            "message": "O Honeywell n\u00e3o pode definir uma reten\u00e7\u00e3o tempor\u00e1ria enquanto o modo do sistema for {mode}"
+        },
+        "hold_until_invalid_temperature": {
+            "message": "A temperatura de reten\u00e7\u00e3o tempor\u00e1ria {temperature} do Honeywell n\u00e3o \u00e9 v\u00e1lida. O intervalo aceito \u00e9 de {min_temp} a {max_temp}."
+        },
+        "hold_until_invalid_time": {
+            "message": "A reten\u00e7\u00e3o tempor\u00e1ria do Honeywell deve terminar em um quarto de hora exato"
+        },
+        "hold_until_temperature_mode": {
+            "message": "O Honeywell n\u00e3o pode definir uma temperatura de reten\u00e7\u00e3o tempor\u00e1ria enquanto o modo do sistema for {mode}"
+        },
+        "no_devices_found": {
+            "message": "Nenhum dispositivo Honeywell encontrado"
+        },
+        "set_hold_failed": {
+            "message": "A Honeywell n\u00e3o conseguiu definir a suspens\u00e3o permanente"
+        },
+        "set_hold_until_failed": {
+            "message": "O Honeywell n\u00e3o conseguiu definir a reten\u00e7\u00e3o tempor\u00e1ria"
+        },
+        "set_mode_failed": {
+            "message": "Honeywell retornou modo de sistema inv\u00e1lido {mode}"
+        },
+        "stop_hold_failed": {
+            "message": "O Honeywell n\u00e3o conseguiu parar o modo de espera"
+        },
+        "switch_failed_off": {
+            "message": "A Honeywell n\u00e3o conseguiu desligar o modo de aquecimento de emerg\u00eancia."
+        },
+        "switch_failed_on": {
+            "message": "A Honeywell n\u00e3o conseguiu definir o modo do sistema para o modo de aquecimento de emerg\u00eancia."
+        },
+        "sys_mode_failed": {
+            "message": "Honeywell n\u00e3o p\u00f4de definir o modo do sistema"
+        },
+        "temp_failed": {
+            "message": "Falha ao definir temperatura da Honeywell"
+        },
+        "temp_failed_range": {
+            "message": "Falha ao definir temperatura da Honeywell: temperatura fora do intervalo. Modo: {mode}, Temperatura de aquecimento: {heat}, Temperatura de resfriamento: {cool}"
+        },
+        "temp_failed_value": {
+            "message": "Falha ao definir a temperatura do Honeywell: temperatura inv\u00e1lida {temperature}"
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "data": {
+                    "away_cool_temperature": "Temperatura de resfriamento no modo ausente",
+                    "away_heat_temperature": "Temperatura de aquecimento no modo ausente"
+                },
+                "description": "Op\u00e7\u00f5es adicionais de configura\u00e7\u00e3o Honeywell. As temperaturas s\u00e3o definidas em Fahrenheit."
+            }
+        }
+    },
+    "services": {
+        "set_hold_until": {
+            "description": "Define uma reten\u00e7\u00e3o tempor\u00e1ria que termina em um hor\u00e1rio determinado.",
+            "fields": {
+                "temperature": {
+                    "description": "Temperatura desejada durante a reten\u00e7\u00e3o. Se omitida, a temperatura desejada atual \u00e9 mantida. N\u00e3o pode ser usada enquanto o modo do sistema estiver em autom\u00e1tico.",
+                    "name": "Temperatura"
+                },
+                "until": {
+                    "description": "Hor\u00e1rio no rel\u00f3gio do termostato em que a reten\u00e7\u00e3o termina. Deve ser em um quarto de hora.",
+                    "name": "At\u00e9"
+                }
+            },
+            "name": "Definir reten\u00e7\u00e3o at\u00e9"
+        }
+    }
+}

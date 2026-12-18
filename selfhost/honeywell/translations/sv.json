@@ -1,0 +1,141 @@
+{
+    "config": {
+        "error": {
+            "cannot_connect": "Det gick inte att ansluta",
+            "invalid_auth": "Ogiltig autentisering"
+        },
+        "step": {
+            "reauth_confirm": {
+                "data": {
+                    "password": "L\u00f6senord",
+                    "username": "Anv\u00e4ndarnamn"
+                },
+                "description": "Honeywell-integrationen m\u00e5ste autentisera ditt konto p\u00e5 nytt",
+                "title": "Autentiseringen har upph\u00f6rt att g\u00e4lla f\u00f6r {name}"
+            },
+            "user": {
+                "data": {
+                    "password": "L\u00f6senord",
+                    "username": "Anv\u00e4ndarnamn"
+                },
+                "description": "Ange inloggningsuppgifterna f\u00f6r mytotalconnectcomfort.com."
+            }
+        }
+    },
+    "entity": {
+        "climate": {
+            "honeywell": {
+                "state_attributes": {
+                    "preset_mode": {
+                        "state": {
+                            "away": "Borta",
+                            "hold": "H\u00e5ll",
+                            "none": "Inget"
+                        }
+                    }
+                }
+            }
+        },
+        "humidifier": {
+            "dehumidifier": {
+                "name": "Avfuktare"
+            },
+            "humidifier": {
+                "name": "Luftfuktare"
+            }
+        },
+        "sensor": {
+            "outdoor_humidity": {
+                "name": "Luftfuktighet utomhus"
+            },
+            "outdoor_temperature": {
+                "name": "Temperatur utomhus"
+            }
+        },
+        "switch": {
+            "emergency_heat": {
+                "name": "N\u00f6dv\u00e4rme"
+            }
+        }
+    },
+    "exceptions": {
+        "away_mode_failed": {
+            "message": "Honeywell kunde inte st\u00e4lla in bortal\u00e4ge"
+        },
+        "fan_mode_failed": {
+            "message": "Honeywell kunde inte st\u00e4lla in fl\u00e4ktl\u00e4ge"
+        },
+        "hold_until_invalid_mode": {
+            "message": "Honeywell kan inte aktivera tillf\u00e4llig temperaturh\u00e5llning n\u00e4r systeml\u00e4get \u00e4r {mode}."
+        },
+        "hold_until_invalid_temperature": {
+            "message": "Temperaturen {temperature} kan inte anv\u00e4ndas f\u00f6r tillf\u00e4llig temperaturh\u00e5llning i Honeywell. Till\u00e5tet intervall \u00e4r {min_temp} till {max_temp}."
+        },
+        "hold_until_invalid_time": {
+            "message": "Honeywells tillf\u00e4lliga temperaturh\u00e5llning m\u00e5ste avslutas p\u00e5 en hel kvart."
+        },
+        "hold_until_temperature_mode": {
+            "message": "Honeywell kan inte st\u00e4lla in tillf\u00e4llig temperaturh\u00e5llning n\u00e4r systeml\u00e4get \u00e4r {mode}."
+        },
+        "no_devices_found": {
+            "message": "Inga Honeywell-enheter hittades"
+        },
+        "set_hold_failed": {
+            "message": "Honeywell kunde inte aktivera permanent temperaturh\u00e5llning"
+        },
+        "set_hold_until_failed": {
+            "message": "Honeywell kunde inte aktivera den tillf\u00e4lliga temperaturh\u00e5llningen."
+        },
+        "set_mode_failed": {
+            "message": "Honeywell returnerade det ogiltiga systeml\u00e4get {mode}"
+        },
+        "stop_hold_failed": {
+            "message": "Honeywell kunde inte avsluta temperaturh\u00e5llningen"
+        },
+        "switch_failed_off": {
+            "message": "Honeywell kunde inte st\u00e4nga av n\u00f6dv\u00e4rmel\u00e4get."
+        },
+        "switch_failed_on": {
+            "message": "Honeywell kunde inte \u00e4ndra systeml\u00e4get till n\u00f6dv\u00e4rme."
+        },
+        "sys_mode_failed": {
+            "message": "Honeywell kunde inte st\u00e4lla in systeml\u00e4ge"
+        },
+        "temp_failed": {
+            "message": "Honeywell kunde inte st\u00e4lla in temperatur"
+        },
+        "temp_failed_range": {
+            "message": "Honeywell kunde inte st\u00e4lla in temperaturen eftersom den ligger utanf\u00f6r intervallet. L\u00e4ge: {mode}, v\u00e4rmetemperatur: {heat}, kyltemperatur: {cool}"
+        },
+        "temp_failed_value": {
+            "message": "Honeywell kunde inte st\u00e4lla in temperatur: ogiltig temperatur {temperature}"
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "data": {
+                    "away_cool_temperature": "Temperatur vid fr\u00e5nvaro (kyla)",
+                    "away_heat_temperature": "Temperatur vid fr\u00e5nvaro (v\u00e4rme)"
+                },
+                "description": "Ytterligare Honeywell-konfigurationsalternativ. Temperaturerna anges i Fahrenheit."
+            }
+        }
+    },
+    "services": {
+        "set_hold_until": {
+            "description": "H\u00e5ller temperaturen tillf\u00e4lligt fram till ett angivet klockslag.",
+            "fields": {
+                "temperature": {
+                    "description": "M\u00e5ltemperatur under den tillf\u00e4lliga temperaturh\u00e5llningen. Om v\u00e4rdet utel\u00e4mnas beh\u00e5lls den aktuella m\u00e5ltemperaturen. Kan inte anv\u00e4ndas n\u00e4r systeml\u00e4get \u00e4r automatiskt.",
+                    "name": "Temperatur"
+                },
+                "until": {
+                    "description": "Klockslaget enligt termostatens klocka d\u00e5 den tillf\u00e4lliga temperaturh\u00e5llningen upph\u00f6r. M\u00e5ste vara p\u00e5 en hel kvart.",
+                    "name": "Till och med"
+                }
+            },
+            "name": "St\u00e4ll in tillf\u00e4llig temperaturh\u00e5llning till och med"
+        }
+    }
+}

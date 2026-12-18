@@ -1,0 +1,135 @@
+{
+    "config": {
+        "error": {
+            "cannot_connect": "Theip ar an nascadh",
+            "invalid_auth": "F\u00edordheimhni\u00fa neamhbhail\u00ed"
+        },
+        "step": {
+            "reauth_confirm": {
+                "data": {
+                    "password": "Pasfhocal",
+                    "username": "Ainm \u00fas\u00e1ideora"
+                },
+                "description": "Caithfidh comhth\u00e1th\u00fa Honeywell d\u2019chuntas a athfh\u00edordheimhni\u00fa",
+                "title": "T\u00e1 an f\u00edordheimhni\u00fa imithe in \u00e9ag do {name}"
+            },
+            "user": {
+                "data": {
+                    "password": "Pasfhocal",
+                    "username": "Ainm \u00fas\u00e1ideora"
+                },
+                "description": "Cuir isteach na dinti\u00fair a \u00fas\u00e1ideadh chun log\u00e1il isteach chuig mytotalconnectcomfort.com."
+            }
+        }
+    },
+    "entity": {
+        "climate": {
+            "honeywell": {
+                "state_attributes": {
+                    "preset_mode": {
+                        "state": {
+                            "away": "Ar shi\u00fal",
+                            "hold": "Coinnigh",
+                            "none": "Dada"
+                        }
+                    }
+                }
+            }
+        },
+        "humidifier": {
+            "dehumidifier": {
+                "name": "D\u00edthaiseoir"
+            },
+            "humidifier": {
+                "name": "Taiseoir"
+            }
+        },
+        "sensor": {
+            "outdoor_humidity": {
+                "name": "Taise lasmuigh"
+            },
+            "outdoor_temperature": {
+                "name": "Teocht lasmuigh"
+            }
+        },
+        "switch": {
+            "emergency_heat": {
+                "name": "Teas \u00e9igeand\u00e1la"
+            }
+        }
+    },
+    "exceptions": {
+        "away_mode_failed": {
+            "message": "Theip ar mhodh socraithe Honeywell"
+        },
+        "fan_mode_failed": {
+            "message": "N\u00edorbh fh\u00e9idir le Honeywell m\u00f3d lucht lean\u00fana a shocr\u00fa"
+        },
+        "hold_until_invalid_mode": {
+            "message": "N\u00ed f\u00e9idir le Honeywell sos sealadach a shocr\u00fa fad is at\u00e1 an c\u00f3ras sa mh\u00f3d {mode}"
+        },
+        "hold_until_invalid_temperature": {
+            "message": "N\u00edl an teocht shealadach {temperature} do Honeywell bail\u00ed. Is \u00e9 {min_temp} go {max_temp} an raon inghlactha."
+        },
+        "hold_until_invalid_time": {
+            "message": "Caithfidh an sos sealadach \u00f3 Honeywell cr\u00edochn\u00fa ag ceathr\u00fa uaire"
+        },
+        "hold_until_temperature_mode": {
+            "message": "N\u00ed f\u00e9idir le Honeywell teocht shealadach a shocr\u00fa fad is at\u00e1 an c\u00f3ras sa mh\u00f3d {mode}"
+        },
+        "no_devices_found": {
+            "message": "N\u00edor aims\u00edodh aon ghl\u00e9as Honeywell"
+        },
+        "set_hold_failed": {
+            "message": "N\u00edorbh fh\u00e9idir le Honeywell greim buan a shocr\u00fa"
+        },
+        "set_hold_until_failed": {
+            "message": "N\u00edorbh fh\u00e9idir le Honeywell coinne\u00e1il shealadach a shocr\u00fa"
+        },
+        "set_mode_failed": {
+            "message": "Modh c\u00f3rais neamhbhail\u00ed Honeywell ar ais {mode}"
+        },
+        "stop_hold_failed": {
+            "message": "N\u00edorbh fh\u00e9idir le Honeywell an m\u00f3d coinne\u00e1la a stopadh"
+        },
+        "switch_failed_on": {
+            "message": "N\u00ed raibh Honeywell in ann m\u00f3d an ch\u00f3rais a shocr\u00fa go m\u00f3d teasa \u00e9igeand\u00e1la."
+        },
+        "sys_mode_failed": {
+            "message": "N\u00edorbh fh\u00e9idir le Honeywell m\u00f3d an ch\u00f3rais a shocr\u00fa"
+        },
+        "temp_failed": {
+            "message": "Theip ar shocr\u00fa teochta Honeywell"
+        },
+        "temp_failed_value": {
+            "message": "Theip ar shocr\u00fa teochta Honeywell: teocht neamhbhail\u00ed {temperature}"
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "data": {
+                    "away_cool_temperature": "Teocht fhuar ar shi\u00fal",
+                    "away_heat_temperature": "Teocht teasa ar shi\u00fal"
+                },
+                "description": "Roghanna cumra\u00edochta breise Honeywell. Socra\u00edtear teochta\u00ed i Fahrenheit."
+            }
+        }
+    },
+    "services": {
+        "set_hold_until": {
+            "description": "Cuireann s\u00e9 stop sealadach i bhfeidhm a thagann chun cr\u00edche ag am ar leith.",
+            "fields": {
+                "temperature": {
+                    "description": "Teocht sprice le linn na tr\u00e9imhse coinne\u00e1la. M\u00e1 fh\u00e1gtar ar l\u00e1r \u00ed, coime\u00e1dfar an teocht sprice reatha. N\u00ed f\u00e9idir \u00e9 seo a \u00fas\u00e1id fad is at\u00e1 an c\u00f3ras i m\u00f3d uathoibr\u00edoch.",
+                    "name": "Teocht"
+                },
+                "until": {
+                    "description": "An t-am den l\u00e1 ar chlog an theirmeastait a dtagann deireadh leis an socr\u00fa sealadach. Caithfidh s\u00e9 a bheith ar an gceathr\u00fa uair an chloig.",
+                    "name": "Go dt\u00ed"
+                }
+            },
+            "name": "Cuir ar stad go dt\u00ed"
+        }
+    }
+}

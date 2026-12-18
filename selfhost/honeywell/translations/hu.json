@@ -1,0 +1,141 @@
+{
+    "config": {
+        "error": {
+            "cannot_connect": "Sikertelen csatlakoz\u00e1s",
+            "invalid_auth": "\u00c9rv\u00e9nytelen hiteles\u00edt\u00e9s"
+        },
+        "step": {
+            "reauth_confirm": {
+                "data": {
+                    "password": "Jelsz\u00f3",
+                    "username": "Felhaszn\u00e1l\u00f3n\u00e9v"
+                },
+                "description": "A Honeywell integr\u00e1ci\u00f3nak \u00fajra kell hiteles\u00edtenie a fi\u00f3kj\u00e1t",
+                "title": "A(z) {name} hiteles\u00edt\u00e9se lej\u00e1rt"
+            },
+            "user": {
+                "data": {
+                    "password": "Jelsz\u00f3",
+                    "username": "Felhaszn\u00e1l\u00f3n\u00e9v"
+                },
+                "description": "K\u00e9rj\u00fck, adja meg a mytotalconnectcomfort.com weboldalon haszn\u00e1lt bejelentkez\u00e9si adatait."
+            }
+        }
+    },
+    "entity": {
+        "climate": {
+            "honeywell": {
+                "state_attributes": {
+                    "preset_mode": {
+                        "state": {
+                            "away": "T\u00e1vol",
+                            "hold": "R\u00f6gz\u00edt",
+                            "none": "Nincs"
+                        }
+                    }
+                }
+            }
+        },
+        "humidifier": {
+            "dehumidifier": {
+                "name": "P\u00e1ramentes\u00edt\u0151"
+            },
+            "humidifier": {
+                "name": "P\u00e1r\u00e1s\u00edt\u00f3"
+            }
+        },
+        "sensor": {
+            "outdoor_humidity": {
+                "name": "K\u00fclt\u00e9ri p\u00e1ratartalom"
+            },
+            "outdoor_temperature": {
+                "name": "K\u00fclt\u00e9ri h\u0151m\u00e9rs\u00e9klet"
+            }
+        },
+        "switch": {
+            "emergency_heat": {
+                "name": "V\u00e9szf\u0171t\u00e9s"
+            }
+        }
+    },
+    "exceptions": {
+        "away_mode_failed": {
+            "message": "Honeywell t\u00e1voll\u00e9ti m\u00f3d be\u00e1ll\u00edt\u00e1sa sikertelen"
+        },
+        "fan_mode_failed": {
+            "message": "Honeywell nem tudta be\u00e1ll\u00edtani a ventil\u00e1tor \u00fczemm\u00f3dot"
+        },
+        "hold_until_invalid_mode": {
+            "message": "A Honeywell nem tud ideiglenes tart\u00e1st be\u00e1ll\u00edtani, am\u00edg a rendszer \u00fczemm\u00f3dja {mode}"
+        },
+        "hold_until_invalid_temperature": {
+            "message": "A Honeywell ideiglenes tart\u00e1si h\u0151m\u00e9rs\u00e9klete ({temperature}) \u00e9rv\u00e9nytelen. Az elfogadott tartom\u00e1ny: {min_temp} \u2013 {max_temp}."
+        },
+        "hold_until_invalid_time": {
+            "message": "A Honeywell ideiglenes tart\u00e1s\u00e1nak negyed\u00f3r\u00e1ra kell v\u00e9gz\u0151dnie"
+        },
+        "hold_until_temperature_mode": {
+            "message": "A Honeywell nem tud ideiglenes tart\u00e1si h\u0151m\u00e9rs\u00e9kletet be\u00e1ll\u00edtani, am\u00edg a rendszer \u00fczemm\u00f3dja {mode}"
+        },
+        "no_devices_found": {
+            "message": "Nem tal\u00e1lhat\u00f3 Honeywell eszk\u00f6z"
+        },
+        "set_hold_failed": {
+            "message": "Honeywell nem tudta be\u00e1ll\u00edtani az \u00e1lland\u00f3 tart\u00e1st"
+        },
+        "set_hold_until_failed": {
+            "message": "A Honeywell nem tudta be\u00e1ll\u00edtani az ideiglenes tart\u00e1st"
+        },
+        "set_mode_failed": {
+            "message": "Honeywell \u00e9rv\u00e9nytelen rendszer \u00fczemm\u00f3d \u00e9rt\u00e9ket adott vissza: {mode}"
+        },
+        "stop_hold_failed": {
+            "message": "Honeywell nem tudta le\u00e1ll\u00edtani a tart\u00e1si m\u00f3dot"
+        },
+        "switch_failed_off": {
+            "message": "A Honeywell nem tudta kikapcsolni a v\u00e9szf\u0171t\u00e9si m\u00f3dot."
+        },
+        "switch_failed_on": {
+            "message": "A Honeywell nem tudta a rendszer \u00fczemm\u00f3dj\u00e1t v\u00e9szf\u0171t\u00e9si \u00fczemm\u00f3dra \u00e1ll\u00edtani."
+        },
+        "sys_mode_failed": {
+            "message": "Honeywell nem tudta be\u00e1ll\u00edtani a rendszer \u00fczemm\u00f3dot"
+        },
+        "temp_failed": {
+            "message": "Honeywell h\u0151m\u00e9rs\u00e9kletbe\u00e1ll\u00edt\u00e1s sikertelen"
+        },
+        "temp_failed_range": {
+            "message": "A Honeywell h\u0151m\u00e9rs\u00e9kletbe\u00e1ll\u00edt\u00e1s sikertelen: a h\u0151m\u00e9rs\u00e9klet a megengedett tartom\u00e1nyon k\u00edv\u00fcl esik. M\u00f3d: {mode}, F\u0171t\u00e9si h\u0151m\u00e9rs\u00e9klet: {heat}, H\u0171t\u00e9si h\u0151m\u00e9rs\u00e9klet: {cool}"
+        },
+        "temp_failed_value": {
+            "message": "Honeywell h\u0151m\u00e9rs\u00e9kletbe\u00e1ll\u00edt\u00e1s sikertelen: \u00e9rv\u00e9nytelen h\u0151m\u00e9rs\u00e9klet {temperature}"
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "data": {
+                    "away_cool_temperature": "H\u0171t\u00e9si h\u0151m\u00e9r\u00e9s\u00e9klet t\u00e1voll\u00e9ti m\u00f3dban",
+                    "away_heat_temperature": "F\u0171t\u00e9si h\u0151m\u00e9r\u00e9s\u00e9klet t\u00e1voll\u00e9ti m\u00f3dban"
+                },
+                "description": "Tov\u00e1bbi Honeywell konfigur\u00e1ci\u00f3s lehet\u0151s\u00e9gek. A h\u0151m\u00e9rs\u00e9kletek Fahrenheitben vannak be\u00e1ll\u00edtva."
+            }
+        }
+    },
+    "services": {
+        "set_hold_until": {
+            "description": "Ideiglenes tart\u00e1st \u00e1ll\u00edt be, amely a megadott id\u0151pontban \u00e9r v\u00e9get.",
+            "fields": {
+                "temperature": {
+                    "description": "A tart\u00e1s alatti c\u00e9lh\u0151m\u00e9rs\u00e9klet. Ha nincs megadva, a jelenlegi c\u00e9lh\u0151m\u00e9rs\u00e9klet marad \u00e9rv\u00e9nyben. Nem haszn\u00e1lhat\u00f3, am\u00edg a rendszer \u00fczemm\u00f3dja automatikus.",
+                    "name": "H\u0151m\u00e9rs\u00e9klet"
+                },
+                "until": {
+                    "description": "A termoszt\u00e1t \u00f3r\u00e1j\u00e1n l\u00e1that\u00f3 napszak, amikor a tart\u00e1s v\u00e9get \u00e9r. Negyed\u00f3r\u00e1ra kell esnie.",
+                    "name": "Eddig"
+                }
+            },
+            "name": "Tart\u00e1s be\u00e1ll\u00edt\u00e1sa eddig"
+        }
+    }
+}

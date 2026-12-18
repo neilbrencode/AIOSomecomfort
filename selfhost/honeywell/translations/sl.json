@@ -1,0 +1,41 @@
+{
+    "config": {
+        "error": {
+            "cannot_connect": "Povezava ni uspela",
+            "invalid_auth": "Neveljavna avtentikacija"
+        },
+        "step": {
+            "reauth_confirm": {
+                "data": {
+                    "password": "Geslo"
+                },
+                "title": "Preverjanje pristnosti za {name} je poteklo"
+            },
+            "user": {
+                "data": {
+                    "password": "Geslo",
+                    "username": "Uporabni\u0161ko ime"
+                }
+            }
+        }
+    },
+    "entity": {
+        "humidifier": {
+            "dehumidifier": {
+                "name": "Razvla\u017eilec"
+            },
+            "humidifier": {
+                "name": "Vla\u017eilec"
+            }
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "data": {
+                    "away_cool_temperature": "Hladna temperatura v odsotnosti"
+                }
+            }
+        }
+    }
+}

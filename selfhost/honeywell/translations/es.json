@@ -1,0 +1,141 @@
+{
+    "config": {
+        "error": {
+            "cannot_connect": "No se pudo conectar",
+            "invalid_auth": "Autenticaci\u00f3n no v\u00e1lida"
+        },
+        "step": {
+            "reauth_confirm": {
+                "data": {
+                    "password": "Contrase\u00f1a",
+                    "username": "Nombre de usuario"
+                },
+                "description": "La integraci\u00f3n Honeywell necesita volver a autenticar tu cuenta",
+                "title": "Autenticaci\u00f3n caducada para {name}"
+            },
+            "user": {
+                "data": {
+                    "password": "Contrase\u00f1a",
+                    "username": "Nombre de usuario"
+                },
+                "description": "Por favor, introduce las credenciales utilizadas para iniciar sesi\u00f3n en mytotalconnectcomfort.com."
+            }
+        }
+    },
+    "entity": {
+        "climate": {
+            "honeywell": {
+                "state_attributes": {
+                    "preset_mode": {
+                        "state": {
+                            "away": "Ausente",
+                            "hold": "Modo de espera",
+                            "none": "Ninguno"
+                        }
+                    }
+                }
+            }
+        },
+        "humidifier": {
+            "dehumidifier": {
+                "name": "Deshumidificador"
+            },
+            "humidifier": {
+                "name": "Humidificador"
+            }
+        },
+        "sensor": {
+            "outdoor_humidity": {
+                "name": "Humedad exterior"
+            },
+            "outdoor_temperature": {
+                "name": "Temperatura exterior"
+            }
+        },
+        "switch": {
+            "emergency_heat": {
+                "name": "Calefacci\u00f3n de emergencia"
+            }
+        }
+    },
+    "exceptions": {
+        "away_mode_failed": {
+            "message": "Error en el modo de configuraci\u00f3n fuera de casa de Honeywell"
+        },
+        "fan_mode_failed": {
+            "message": "Honeywell no pudo configurar el modo ventilador"
+        },
+        "hold_until_invalid_mode": {
+            "message": "Honeywell no puede establecer una retenci\u00f3n temporal mientras el modo del sistema sea {mode}."
+        },
+        "hold_until_invalid_temperature": {
+            "message": "La temperatura de retenci\u00f3n temporal {temperature} de Honeywell no es v\u00e1lida. El intervalo aceptado es de {min_temp} a {max_temp}."
+        },
+        "hold_until_invalid_time": {
+            "message": "La retenci\u00f3n temporal de Honeywell debe finalizar en un intervalo de 15 minutos."
+        },
+        "hold_until_temperature_mode": {
+            "message": "Honeywell no puede establecer una temperatura de retenci\u00f3n temporal mientras el modo del sistema sea {mode}."
+        },
+        "no_devices_found": {
+            "message": "No se encontraron dispositivos Honeywell."
+        },
+        "set_hold_failed": {
+            "message": "Honeywell no pudo establecer una suspensi\u00f3n permanente"
+        },
+        "set_hold_until_failed": {
+            "message": "Honeywell no ha podido establecer la retenci\u00f3n temporal."
+        },
+        "set_mode_failed": {
+            "message": "Se devolvi\u00f3 el modo de sistema no v\u00e1lido de Honeywell {mode}"
+        },
+        "stop_hold_failed": {
+            "message": "Honeywell no pudo detener el modo de espera"
+        },
+        "switch_failed_off": {
+            "message": "Honeywell no pudo apagar el modo de calefacci\u00f3n de emergencia."
+        },
+        "switch_failed_on": {
+            "message": "Honeywell no pudo configurar el modo del sistema en modo de calefacci\u00f3n de emergencia."
+        },
+        "sys_mode_failed": {
+            "message": "Honeywell no pudo configurar el modo del sistema"
+        },
+        "temp_failed": {
+            "message": "Error en la temperatura establecida de Honeywell"
+        },
+        "temp_failed_range": {
+            "message": "Fallo en la configuraci\u00f3n de temperatura de Honeywell: temperatura fuera de rango. Modo: {mode}, Temperatura de calefacci\u00f3n: {heat}, Temperatura de refrigeraci\u00f3n: {cool}"
+        },
+        "temp_failed_value": {
+            "message": "Error en la temperatura establecida de Honeywell: temperatura no v\u00e1lida {temperature}"
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "data": {
+                    "away_cool_temperature": "Temperatura en modo fr\u00edo cuando ausente",
+                    "away_heat_temperature": "Temperatura en modo calor cuando ausente"
+                },
+                "description": "Opciones de configuraci\u00f3n adicionales de Honeywell. Las temperaturas se establecen en Fahrenheit."
+            }
+        }
+    },
+    "services": {
+        "set_hold_until": {
+            "description": "Establece una retenci\u00f3n temporal que finaliza a una hora determinada.",
+            "fields": {
+                "temperature": {
+                    "description": "Temperatura objetivo durante la retenci\u00f3n. Si se omite, se mantiene la temperatura objetivo actual. No se puede utilizar mientras el modo del sistema sea autom\u00e1tico.",
+                    "name": "Temperatura"
+                },
+                "until": {
+                    "description": "Hora del reloj del termostato a la que finaliza la retenci\u00f3n. Debe coincidir con un intervalo de 15 minutos.",
+                    "name": "Hasta"
+                }
+            },
+            "name": "Establecer retenci\u00f3n hasta"
+        }
+    }
+}

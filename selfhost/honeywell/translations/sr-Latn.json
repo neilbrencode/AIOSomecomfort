@@ -1,0 +1,141 @@
+{
+    "config": {
+        "error": {
+            "cannot_connect": "Povezivanje nije uspelo",
+            "invalid_auth": "Neva\u017ee\u0107i podaci za prijavu"
+        },
+        "step": {
+            "reauth_confirm": {
+                "data": {
+                    "password": "Lozinka",
+                    "username": "Korisni\u010dko ime"
+                },
+                "description": "Honeywell integracija mora ponovo da prijavi va\u0161 nalog",
+                "title": "Prijava je istekla za {name}"
+            },
+            "user": {
+                "data": {
+                    "password": "Lozinka",
+                    "username": "Korisni\u010dko ime"
+                },
+                "description": "Unesite pristupne podatke koje koristite za prijavu na mytotalconnectcomfort.com."
+            }
+        }
+    },
+    "entity": {
+        "climate": {
+            "honeywell": {
+                "state_attributes": {
+                    "preset_mode": {
+                        "state": {
+                            "away": "Van ku\u0107e",
+                            "hold": "Hold",
+                            "none": "Nijedno"
+                        }
+                    }
+                }
+            }
+        },
+        "humidifier": {
+            "dehumidifier": {
+                "name": "Odvla\u017eiva\u010d"
+            },
+            "humidifier": {
+                "name": "Ovla\u017eiva\u010d vazduha"
+            }
+        },
+        "sensor": {
+            "outdoor_humidity": {
+                "name": "Spolja\u0161nja vla\u017enost"
+            },
+            "outdoor_temperature": {
+                "name": "Spolja\u0161nja temperatura"
+            }
+        },
+        "switch": {
+            "emergency_heat": {
+                "name": "Pomo\u0107no grejanje"
+            }
+        }
+    },
+    "exceptions": {
+        "away_mode_failed": {
+            "message": "Pode\u0161avanje re\u017eima odsustva na Honeywell ure\u0111aju nije uspelo"
+        },
+        "fan_mode_failed": {
+            "message": "Honeywell nije mogao da postavi re\u017eim ventilatora"
+        },
+        "hold_until_invalid_mode": {
+            "message": "Honeywell ne mo\u017ee da postavi privremeno zadr\u017eavanje dok je re\u017eim sistema {mode}"
+        },
+        "hold_until_invalid_temperature": {
+            "message": "Temperatura privremenog zadr\u017eavanja za Honeywell ({temperature}) nije va\u017ee\u0107a. Dozvoljeni opseg je od {min_temp} do {max_temp}."
+        },
+        "hold_until_invalid_time": {
+            "message": "Privremeno zadr\u017eavanje za Honeywell mora da se zavr\u0161i na svakih petnaest minuta"
+        },
+        "hold_until_temperature_mode": {
+            "message": "Honeywell ne mo\u017ee da postavi temperaturu privremenog zadr\u017eavanja dok je re\u017eim sistema {mode}"
+        },
+        "no_devices_found": {
+            "message": "Nisu prona\u0111eni Honeywell ure\u0111aji"
+        },
+        "set_hold_failed": {
+            "message": "Honeywell nije mogao da postavi trajno zadr\u017eavanje"
+        },
+        "set_hold_until_failed": {
+            "message": "Honeywell nije uspeo da postavi privremeno zadr\u017eavanje"
+        },
+        "set_mode_failed": {
+            "message": "Honeywell je vratio neispravan re\u017eim sistema: {mode}"
+        },
+        "stop_hold_failed": {
+            "message": "Honeywell nije mogao da zaustavi re\u017eim zadr\u017eavanja"
+        },
+        "switch_failed_off": {
+            "message": "Honeywell nije mogao da isklju\u010di re\u017eim grejanja u hitnim slu\u010dajevima."
+        },
+        "switch_failed_on": {
+            "message": "Honeywell nije mogao da postavi re\u017eim sistema na hitno grejanje."
+        },
+        "sys_mode_failed": {
+            "message": "Honeywell nije mogao da postavi re\u017eim sistema"
+        },
+        "temp_failed": {
+            "message": "Pode\u0161avanje temperature na Honeywell ure\u0111aju nije uspelo"
+        },
+        "temp_failed_range": {
+            "message": "Pode\u0161avanje temperature na Honeywell ure\u0111aju nije uspelo: temperatura je van dozvoljenog opsega. Re\u017eim: {mode}, Temperatura grejanja: {heat}, Temperatura hla\u0111enja: {cool}"
+        },
+        "temp_failed_value": {
+            "message": "Pode\u0161avanje Honeywell temperature nije uspelo: neispravna temperatura {temperature}"
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "data": {
+                    "away_cool_temperature": "Temperatura hla\u0111enja u odsustvu",
+                    "away_heat_temperature": "Temperatura grejanja u odsustvu"
+                },
+                "description": "Dodatne Honeywell opcije konfiguracije. Temperature su pode\u0161ene u Farenhajtima."
+            }
+        }
+    },
+    "services": {
+        "set_hold_until": {
+            "description": "Postavlja privremeno zadr\u017eavanje temperature koje se zavr\u0161ava u zadato vreme.",
+            "fields": {
+                "temperature": {
+                    "description": "Ciljna temperatura tokom zadr\u017eavanja. Ako se izostavi, zadr\u017eava se trenutna ciljna temperatura. Ne mo\u017ee se koristiti dok je re\u017eim sistema pode\u0161en na automatski.",
+                    "name": "Temperatura"
+                },
+                "until": {
+                    "description": "Vreme na satu termostata kada se zadr\u017eavanje zavr\u0161ava. Mora biti na svakih petnaest minuta.",
+                    "name": "Do"
+                }
+            },
+            "name": "Podesi zadr\u017eavanje do"
+        }
+    }
+}

@@ -1,0 +1,107 @@
+{
+    "config": {
+        "error": {
+            "cannot_connect": "\u00c9chec de la connexion",
+            "invalid_auth": "Authentification non valide"
+        },
+        "step": {
+            "reauth_confirm": {
+                "data": {
+                    "password": "Mot de passe",
+                    "username": "Nom d'utilisateur"
+                },
+                "description": "L'int\u00e9gration Honeywell doit r\u00e9-authentifier votre compte.",
+                "title": "L'authentification a expir\u00e9 pour {name}"
+            },
+            "user": {
+                "data": {
+                    "password": "Mot de passe",
+                    "username": "Nom d'utilisateur"
+                },
+                "description": "Veuillez saisir les informations d'identification utilis\u00e9es pour vous connecter \u00e0 mytotalconnectcomfort.com."
+            }
+        }
+    },
+    "entity": {
+        "climate": {
+            "honeywell": {
+                "state_attributes": {
+                    "preset_mode": {
+                        "state": {
+                            "away": "Absent",
+                            "hold": "Maintien",
+                            "none": "Aucun"
+                        }
+                    }
+                }
+            }
+        },
+        "humidifier": {
+            "dehumidifier": {
+                "name": "D\u00e9shumidificateur"
+            },
+            "humidifier": {
+                "name": "Humidificateur"
+            }
+        },
+        "sensor": {
+            "outdoor_humidity": {
+                "name": "Humidit\u00e9 ext\u00e9rieure"
+            },
+            "outdoor_temperature": {
+                "name": "Temp\u00e9rature ext\u00e9rieure"
+            }
+        },
+        "switch": {
+            "emergency_heat": {
+                "name": "Chauffage d'urgence"
+            }
+        }
+    },
+    "exceptions": {
+        "away_mode_failed": {
+            "message": "\u00c9chec de l'activation du mode absence Honeywell"
+        },
+        "fan_mode_failed": {
+            "message": "Honeywell n'a pas pu d\u00e9finir le mode du ventilateur"
+        },
+        "set_hold_failed": {
+            "message": "Honeywell n'a pas pu d\u00e9finir le maintien permanent"
+        },
+        "set_mode_failed": {
+            "message": "Honeywell a renvoy\u00e9 un mode syst\u00e8me non valide {mode}"
+        },
+        "stop_hold_failed": {
+            "message": "Honeywell n'a pas pu arr\u00eater le mode maintien"
+        },
+        "switch_failed_off": {
+            "message": "Honeywell n'a pas pu d\u00e9sactiver le mode chauffage d'urgence."
+        },
+        "switch_failed_on": {
+            "message": "Honeywell n'a pas pu r\u00e9gler le mode syst\u00e8me sur le mode chauffage d'urgence."
+        },
+        "sys_mode_failed": {
+            "message": "Honeywell n'a pas pu d\u00e9finir le mode syst\u00e8me"
+        },
+        "temp_failed": {
+            "message": "\u00c9chec du r\u00e9glage de la temp\u00e9rature Honeywell"
+        },
+        "temp_failed_range": {
+            "message": "\u00c9chec du r\u00e9glage de la temp\u00e9rature Honeywell\u00a0: temp\u00e9rature hors plage. Mode\u00a0: {mode}, temp\u00e9rature de chauffage\u00a0: {heat}, temp\u00e9rature de refroidissement\u00a0: {cool}"
+        },
+        "temp_failed_value": {
+            "message": "\u00c9chec du r\u00e9glage de la temp\u00e9rature Honeywell\u00a0: temp\u00e9rature non valide {temperature}"
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "data": {
+                    "away_cool_temperature": "Temp\u00e9rature de refroidissement en absence",
+                    "away_heat_temperature": "Temp\u00e9rature de chauffage en absence"
+                },
+                "description": "Options de configuration Honeywell suppl\u00e9mentaires. Les temp\u00e9ratures sont exprim\u00e9es en degr\u00e9s Fahrenheit."
+            }
+        }
+    }
+}

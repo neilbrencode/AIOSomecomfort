@@ -1,0 +1,141 @@
+{
+    "config": {
+        "error": {
+            "cannot_connect": "Kan geen verbinding maken",
+            "invalid_auth": "Ongeldige authenticatie"
+        },
+        "step": {
+            "reauth_confirm": {
+                "data": {
+                    "password": "Wachtwoord",
+                    "username": "Gebruikersnaam"
+                },
+                "description": "De Honeywell-integratie moet je account opnieuw authenticeren",
+                "title": "Authenticatie is verlopen voor {name}"
+            },
+            "user": {
+                "data": {
+                    "password": "Wachtwoord",
+                    "username": "Gebruikersnaam"
+                },
+                "description": "Voer de inloggegevens in die zijn gebruikt om in te loggen op mytotalconnectcomfort.com."
+            }
+        }
+    },
+    "entity": {
+        "climate": {
+            "honeywell": {
+                "state_attributes": {
+                    "preset_mode": {
+                        "state": {
+                            "away": "Afwezig",
+                            "hold": "Vasthouden",
+                            "none": "Geen"
+                        }
+                    }
+                }
+            }
+        },
+        "humidifier": {
+            "dehumidifier": {
+                "name": "Luchtontvochtiger"
+            },
+            "humidifier": {
+                "name": "Luchtbevochtiger"
+            }
+        },
+        "sensor": {
+            "outdoor_humidity": {
+                "name": "Luchtvochtigheid buiten"
+            },
+            "outdoor_temperature": {
+                "name": "Buitentemperatuur"
+            }
+        },
+        "switch": {
+            "emergency_heat": {
+                "name": "Noodverwarming"
+            }
+        }
+    },
+    "exceptions": {
+        "away_mode_failed": {
+            "message": "Honeywell kan de afwezigheidsmodus niet instellen"
+        },
+        "fan_mode_failed": {
+            "message": "Honeywell kan de ventilatormodus niet instellen"
+        },
+        "hold_until_invalid_mode": {
+            "message": "Honeywell kan geen tijdelijke vasthouding instellen terwijl de systeemmodus {mode} is"
+        },
+        "hold_until_invalid_temperature": {
+            "message": "De temperatuur {temperature} voor tijdelijk vasthouden van Honeywell is niet geldig. Het toegestane bereik is {min_temp} tot {max_temp}."
+        },
+        "hold_until_invalid_time": {
+            "message": "Tijdelijk vasthouden bij Honeywell moet eindigen op een kwartier"
+        },
+        "hold_until_temperature_mode": {
+            "message": "Honeywell kan geen temperatuur voor tijdelijk vasthouden instellen terwijl de systeemmodus {mode} is"
+        },
+        "no_devices_found": {
+            "message": "Geen Honeywell-apparaten gevonden"
+        },
+        "set_hold_failed": {
+            "message": "Honeywell kan permanent vasthouden niet instellen"
+        },
+        "set_hold_until_failed": {
+            "message": "Honeywell kan tijdelijk vasthouden niet instellen"
+        },
+        "set_mode_failed": {
+            "message": "Honeywell gaf een ongeldige systeemmodus terug: {mode}"
+        },
+        "stop_hold_failed": {
+            "message": "Honeywell kan de vasthoudmodus niet stoppen"
+        },
+        "switch_failed_off": {
+            "message": "Honeywell kon de noodverwarmingsmodus niet uitschakelen."
+        },
+        "switch_failed_on": {
+            "message": "Honeywell kon niet de noodverwarmingsmodus instellen."
+        },
+        "sys_mode_failed": {
+            "message": "Honeywell kan de systeemmodus niet instellen"
+        },
+        "temp_failed": {
+            "message": "Honeywell kan de temperatuur niet instellen"
+        },
+        "temp_failed_range": {
+            "message": "Honeywell kan de temperatuur niet instellen: temperatuur buiten bereik. Modus: {mode}, verwarmingstemperatuur: {heat}, koeltemperatuur: {cool}"
+        },
+        "temp_failed_value": {
+            "message": "Honeywell kan de temperatuur niet instellen: ongeldige temperatuur {temperature}"
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "data": {
+                    "away_cool_temperature": "Koeltemperatuur bij afwezigheid",
+                    "away_heat_temperature": "Verwarmingstemperatuur bij afwezigheid"
+                },
+                "description": "Extra Honeywell-configuratieopties. Temperaturen worden ingesteld in Fahrenheit."
+            }
+        }
+    },
+    "services": {
+        "set_hold_until": {
+            "description": "Stelt een tijdelijke vasthouding in die op een bepaald tijdstip eindigt.",
+            "fields": {
+                "temperature": {
+                    "description": "Doeltemperatuur tijdens het vasthouden. Als je dit weglaat, blijft de huidige doeltemperatuur behouden. Kan niet worden gebruikt als de systeemmodus automatisch is.",
+                    "name": "Temperatuur"
+                },
+                "until": {
+                    "description": "Tijdstip op de klok van de thermostaat waarop het vasthouden eindigt. Moet op een kwartier vallen.",
+                    "name": "Tot"
+                }
+            },
+            "name": "Vasthouden tot instellen"
+        }
+    }
+}

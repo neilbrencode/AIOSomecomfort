@@ -1,0 +1,141 @@
+{
+    "config": {
+        "error": {
+            "cannot_connect": "Verbindung fehlgeschlagen",
+            "invalid_auth": "Ung\u00fcltige Authentifizierung"
+        },
+        "step": {
+            "reauth_confirm": {
+                "data": {
+                    "password": "Passwort",
+                    "username": "Benutzername"
+                },
+                "description": "Die Honeywell-Integration muss dein Konto erneut authentifizieren",
+                "title": "Authentifizierung f\u00fcr {name} abgelaufen"
+            },
+            "user": {
+                "data": {
+                    "password": "Passwort",
+                    "username": "Benutzername"
+                },
+                "description": "Bitte gib die Anmeldedaten ein, mit denen du dich bei mytotalconnectcomfort.com anmeldest."
+            }
+        }
+    },
+    "entity": {
+        "climate": {
+            "honeywell": {
+                "state_attributes": {
+                    "preset_mode": {
+                        "state": {
+                            "away": "Abwesend",
+                            "hold": "Halten",
+                            "none": "Ohne"
+                        }
+                    }
+                }
+            }
+        },
+        "humidifier": {
+            "dehumidifier": {
+                "name": "Luftentfeuchter"
+            },
+            "humidifier": {
+                "name": "Luftbefeuchter"
+            }
+        },
+        "sensor": {
+            "outdoor_humidity": {
+                "name": "Au\u00dfenluftfeuchtigkeit"
+            },
+            "outdoor_temperature": {
+                "name": "Au\u00dfentemperatur"
+            }
+        },
+        "switch": {
+            "emergency_heat": {
+                "name": "Notheizbetrieb"
+            }
+        }
+    },
+    "exceptions": {
+        "away_mode_failed": {
+            "message": "Einstellung des Honeywell-Abwesendmodus fehlgeschlagen"
+        },
+        "fan_mode_failed": {
+            "message": "Honeywell konnte den L\u00fcftermodus nicht einstellen"
+        },
+        "hold_until_invalid_mode": {
+            "message": "Honeywell kann keine vor\u00fcbergehende Sperre festlegen, solange sich das System im Modus {mode} befindet"
+        },
+        "hold_until_invalid_temperature": {
+            "message": "Die Temperatur f\u00fcr zeitweiliges Halten {temperature} bei Honeywell ist ung\u00fcltig. Zul\u00e4ssiger Bereich ist {min_temp} bis {max_temp}."
+        },
+        "hold_until_invalid_time": {
+            "message": "Das zeitweilige Halten bei Honeywell muss nach einer Viertelstunde beendet sein"
+        },
+        "hold_until_temperature_mode": {
+            "message": "Honeywell kann keine Temperatur f\u00fcr zeitweiliges Halten einstellen, w\u00e4hrend sich das System im Modus {mode} befindet"
+        },
+        "no_devices_found": {
+            "message": "Keine Honeywell-Ger\u00e4te gefunden"
+        },
+        "set_hold_failed": {
+            "message": "Honeywell konnte kein dauerhaftes Halten einstellen"
+        },
+        "set_hold_until_failed": {
+            "message": "Honeywell konnte kein zeitweiliges Halten einstellen"
+        },
+        "set_mode_failed": {
+            "message": "Ung\u00fcltiger Systemmodus von Honeywell hat {mode} zur\u00fcckgegeben"
+        },
+        "stop_hold_failed": {
+            "message": "Honeywell konnte den Haltemodus nicht beenden"
+        },
+        "switch_failed_off": {
+            "message": "Honeywell konnte den Notheizbetrieb nicht abschalten."
+        },
+        "switch_failed_on": {
+            "message": "Honeywell konnte den Systemmodus nicht auf Notheizbetrieb einstellen."
+        },
+        "sys_mode_failed": {
+            "message": "Honeywell konnte den Systemmodus nicht einstellen"
+        },
+        "temp_failed": {
+            "message": "Honeywell-Temperatureinstellung fehlgeschlagen"
+        },
+        "temp_failed_range": {
+            "message": "Honeywell-Temperatureinstellung fehlgeschlagen: Temperatur au\u00dferhalb des Bereichs. Modus: {mode}, Heiztemperatur: {heat}, K\u00fchltemperatur: {cool}"
+        },
+        "temp_failed_value": {
+            "message": "Honeywell-Temperatureinstellung fehlgeschlagen: ung\u00fcltige Temperatur {temperature}"
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "data": {
+                    "away_cool_temperature": "K\u00fchltemperatur im Abwesendmodus",
+                    "away_heat_temperature": "Heiztemperatur im Abwesendmodus"
+                },
+                "description": "Zus\u00e4tzliche Honeywell-Konfigurationsoptionen. Die Temperaturen werden in Fahrenheit eingestellt."
+            }
+        }
+    },
+    "services": {
+        "set_hold_until": {
+            "description": "Legt ein zeitweiliges Halten fest, das zu einem bestimmten Zeitpunkt endet.",
+            "fields": {
+                "temperature": {
+                    "description": "Solltemperatur w\u00e4hrend der Haltephase. Wird dieser Wert weggelassen, wird die aktuelle Solltemperatur beibehalten. Kann nicht verwendet werden, solange der Systemmodus auf \u201eAuto\u201c eingestellt ist.",
+                    "name": "Temperatur"
+                },
+                "until": {
+                    "description": "Uhrzeit auf der Uhr des Thermostats, zu der die Haltefunktion endet. Muss auf eine Viertelstunde genau eingestellt sein.",
+                    "name": "Bis"
+                }
+            },
+            "name": "Halten einstellen bis"
+        }
+    }
+}
