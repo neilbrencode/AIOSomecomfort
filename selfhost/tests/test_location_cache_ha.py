@@ -67,7 +67,7 @@ def live_device(client, device):
 async def _setup(hass: HomeAssistant, entry: MockConfigEntry) -> None:
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
 
 
 @patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
@@ -267,7 +267,7 @@ async def test_check_different_saves_and_reloads_once_then_converges(
     _store(hass_storage, config_entry, SAVED)
     client.get_location_list.return_value = OTHER
     await _setup(hass, config_entry)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert _saved(hass_storage, config_entry)["locations"] == OTHER
     assert [c.kwargs for c in client.discover.await_args_list] == [
         {"location_list": SAVED, "replace": True},
@@ -285,7 +285,7 @@ async def test_check_different_again_saves_without_a_second_reload(
     _store(hass_storage, config_entry, SAVED)
     client.get_location_list.side_effect = [OTHER, NEWER]
     await _setup(hass, config_entry)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert client.discover.await_count == 2  # one reload only
     assert _saved(hass_storage, config_entry)["locations"] == NEWER
     assert "Thermostats changed again" in caplog.text
@@ -347,11 +347,11 @@ async def test_the_reload_bound_is_per_entry_and_survives_reloads(
     caches = hass.data[honeywell.LOCATION_CACHE]
     caches[config_entry.entry_id].reloads = 1
     await hass.config_entries.async_reload(config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert caches[config_entry.entry_id].reloads == 1
     assert caches[config_entry2.entry_id].reloads == 0
     await hass.config_entries.async_remove(config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert config_entry.entry_id not in caches
 
 
@@ -377,7 +377,7 @@ async def test_unloading_during_the_check_saves_and_reloads_nothing(
         await asyncio.wait_for(started.wait(), 5)
         await hass.config_entries.async_unload(entry.entry_id)
         release.set()
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
     reload.assert_not_called()
     assert _saved(hass_storage, config_entry)["locations"] == SAVED
 
@@ -424,7 +424,7 @@ async def test_removing_during_a_save_leaves_no_file(
         assert not removal.done()  # waiting for the save
         release.set()
         await removal
-        await hass.async_block_till_done()
+        await hass.async_block_till_done(wait_background_tasks=True)
     assert _key(config_entry) not in hass_storage
     reload.assert_not_called()
 
@@ -437,7 +437,7 @@ async def test_removing_the_entry_deletes_the_list(
     await _setup(hass, config_entry)
     assert _key(config_entry) in hass_storage
     await hass.config_entries.async_remove(config_entry.entry_id)
-    await hass.async_block_till_done()
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert _key(config_entry) not in hass_storage
 
 
