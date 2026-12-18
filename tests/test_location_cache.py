@@ -377,6 +377,24 @@ class TestLocationListSnapshot(PortalTestCase):
         self.assertEqual(list(self.client.locations_by_id), [1])
         self.assertIsNone(self.client.location_list)
 
+    async def test_an_incomplete_discovery_clears_an_earlier_snapshot(self):
+        """A valid snapshot, then an incomplete discovery: nothing left to save."""
+        for replace in (False, True):
+            with self.subTest(replace=replace):
+                self.pages = [[_location(1, _device(10))]]
+                await self.within_watchdog(self.client.discover())
+                self.assertIsNotNone(self.client.location_list)
+                self.pages = [[_location(2, _device(20)), {"LocationID": 3}]]
+                await self.within_watchdog(self.client.discover(replace=replace))
+                self.assertIsNone(self.client.location_list)
+
+    async def test_four_full_pages_make_it_none(self):
+        """Four pages, none empty: there may be more, so nothing to save."""
+        self.pages = [[_location(n, _device(n * 10))] for n in range(1, 5)]
+        await self.within_watchdog(self.client.discover())
+        self.assertEqual(sorted(self.client.locations_by_id), [1, 2, 3, 4])
+        self.assertIsNone(self.client.location_list)
+
     async def test_an_object_page_makes_it_none(self):
         """A JSON object page adds nothing, as today, and marks the list incomplete."""
         self.pages = [[_location(1, _device(10))], {}]
@@ -603,6 +621,12 @@ class TestGetLocationList(PortalTestCase):
             closed_port = sock.getsockname()[1]
         self.client._baseurl = f"http://127.0.0.1:{closed_port}"
         with self.assertRaises(SomeComfortConnectionError):
+            await self.within_watchdog(self.client.get_location_list())
+
+    async def test_four_full_pages_raise(self):
+        """A list that may go past page 4 is never taken for the inventory."""
+        self.pages = [[_location(n, _device(n * 10))] for n in range(1, 5)]
+        with self.assertRaises(UnexpectedResponse):
             await self.within_watchdog(self.client.get_location_list())
 
     async def test_status_handling_matches_discovery(self):
