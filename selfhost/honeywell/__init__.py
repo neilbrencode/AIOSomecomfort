@@ -1,8 +1,11 @@
 """Support for Honeywell (US) Total Connect Comfort climate systems."""
 
+import asyncio
 from dataclasses import dataclass
+import hashlib
+import logging
 
-from aiohttp.client_exceptions import ClientConnectionError
+from aiohttp.client_exceptions import ClientConnectionError, ClientError
 import aiosomecomfort
 
 from homeassistant.config_entries import ConfigEntry
@@ -15,12 +18,31 @@ from homeassistant.exceptions import (
 )
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .const import CONF_COOL_AWAY_TEMPERATURE, CONF_HEAT_AWAY_TEMPERATURE, DOMAIN
 from .services import async_setup_services
 
 UPDATE_LOOP_SLEEP_TIME = 5
+_LOGGER = logging.getLogger(__name__)
+
+# Self-hosted change (AIOSomecomfort fork issue #4): start from the location
+# list saved by the last successful start, so setup doesn't wait on the
+# portal's location requests, then check the list in the background.
+STORE_VERSION = 1
+LOCATION_CACHE = f"{DOMAIN}_location_cache"
+# A start from the saved list falls back to the portal on these; AuthError,
+# APIRateLimited and cancellation are handled as before.
+SAVED_LIST_FALLBACK_ERRORS = (
+    aiosomecomfort.UnauthorizedError,
+    aiosomecomfort.ConnectionError,
+    aiosomecomfort.UnexpectedResponse,
+    aiosomecomfort.APIError,
+    aiosomecomfort.ConnectionTimeout,
+    TimeoutError,
+    ClientError,
+)
 PLATFORMS = [Platform.CLIMATE, Platform.HUMIDIFIER, Platform.SENSOR, Platform.SWITCH]
 
 MIGRATE_OPTIONS_KEYS = {CONF_COOL_AWAY_TEMPERATURE, CONF_HEAT_AWAY_TEMPERATURE}
@@ -28,6 +50,124 @@ MIGRATE_OPTIONS_KEYS = {CONF_COOL_AWAY_TEMPERATURE, CONF_HEAT_AWAY_TEMPERATURE}
 type HoneywellConfigEntry = ConfigEntry[HoneywellData]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+@dataclass
+class _LocationCache:
+    """Per-entry state that outlives reloads: the store and the reload bound."""
+
+    store: Store
+    reloads: int = 0
+    pending_save: asyncio.Task | None = None
+
+
+def _location_cache(hass: HomeAssistant, entry_id: str) -> _LocationCache:
+    """Return the entry's state, creating it with its one Store instance."""
+    caches = hass.data.setdefault(LOCATION_CACHE, {})
+    if entry_id not in caches:
+        caches[entry_id] = _LocationCache(
+            Store(hass, STORE_VERSION, f"{DOMAIN}.locations.{entry_id}")
+        )
+    return caches[entry_id]
+
+
+def _account(username: str) -> str:
+    """Tie a saved list to an account without storing the username again."""
+    return hashlib.sha256(username.encode()).hexdigest()
+
+
+def _has_devices(entries: list[dict]) -> bool:
+    return any(location["Devices"] for location in entries)
+
+
+async def _async_load_saved(cache: _LocationCache, account: str) -> list | None:
+    """Load the saved list for this account; None if there is no usable one."""
+    try:
+        data = await cache.store.async_load()
+    except Exception as ex:  # noqa: BLE001 - the cache is best effort
+        _LOGGER.warning("Saved location list unreadable (%s)", type(ex).__name__)
+        return None
+    if data is None:
+        return None
+    if not isinstance(data, dict) or data.get("account") != account:
+        _LOGGER.warning("Saved location list is for another account; not used")
+        return None
+    entries, complete = aiosomecomfort.normalize_location_list(data.get("locations"))
+    if not complete or not _has_devices(entries):
+        _LOGGER.warning("Saved location list is incomplete or empty; not used")
+        return None
+    return entries
+
+
+async def _async_save(cache: _LocationCache, account: str, entries: list) -> bool:
+    """Save the list; a failure only costs the next start its shortcut."""
+    try:
+        await cache.store.async_save({"account": account, "locations": entries})
+    except Exception as ex:  # noqa: BLE001 - the cache is best effort
+        _LOGGER.warning("Couldn't save the location list (%s)", type(ex).__name__)
+        return False
+    return True
+
+
+async def _async_discover_saved(
+    client: aiosomecomfort.AIOSomeComfort, saved: list
+) -> bool:
+    """Discover from the saved list; False if the portal should be asked."""
+    try:
+        await client.discover(location_list=saved, replace=True)
+    except SAVED_LIST_FALLBACK_ERRORS as ex:
+        _LOGGER.warning(
+            "Starting from the saved location list failed (%s); asking the portal",
+            type(ex).__name__,
+        )
+        return False
+    devices = [
+        device
+        for location in client.locations_by_id.values()
+        for device in location.devices_by_id.values()
+    ]
+    if devices and all(device.has_live_data for device in devices):
+        return True
+    _LOGGER.warning(
+        "A thermostat in the saved location list didn't answer; asking the portal"
+    )
+    return False
+
+
+async def _async_check_locations(
+    hass: HomeAssistant,
+    entry_id: str,
+    cache: _LocationCache,
+    account: str,
+    client: aiosomecomfort.AIOSomeComfort,
+    saved: list,
+) -> None:
+    """After a start from the saved list, reload once if the account changed."""
+    try:
+        current = await client.get_location_list()
+    except Exception as ex:  # noqa: BLE001 - keep the saved list on any failure
+        _LOGGER.warning(
+            "Location check failed (%s); keeping the saved list", type(ex).__name__
+        )
+        return
+    canonical = aiosomecomfort.canonical_location_list
+    if canonical(current) == canonical(saved):
+        return
+    if not _has_devices(current):
+        _LOGGER.warning("Location check found no thermostats; keeping the saved list")
+        return
+    # The save goes on even if this check is cancelled, holding the store's
+    # write lock until it's done; removing the entry waits for it.
+    cache.pending_save = hass.async_create_task(_async_save(cache, account, current))
+    if not await asyncio.shield(cache.pending_save):
+        return
+    if cache.reloads >= 1:
+        _LOGGER.warning(
+            "Thermostats changed again; saved, and a reload or restart will use them"
+        )
+        return
+    cache.reloads += 1
+    hass.config_entries.async_schedule_reload(entry_id)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -67,11 +207,19 @@ async def async_setup_entry(
     # issues. Even with response_url handling in aiosomecomfort 0.0.33+,
     # cookies can still leak into other integrations when using the shared
     # session. See issue #147395.
+    cache = _location_cache(hass, config_entry.entry_id)
+    account = _account(username)
+    saved = await _async_load_saved(cache, account)
+
     session = async_create_clientsession(hass)
     client = aiosomecomfort.AIOSomeComfort(username, password, session=session)
+    used_saved = False
     try:
         await client.login()
-        await client.discover()
+        if saved is not None:
+            used_saved = await _async_discover_saved(client, saved)
+        if not used_saved:
+            await client.discover(replace=True)
 
     except aiosomecomfort.device.AuthError as ex:
         raise ConfigEntryAuthFailed("Incorrect Password") from ex
@@ -92,6 +240,19 @@ async def async_setup_entry(
         for device in location.devices_by_id.values():
             devices[device.deviceid] = device
 
+    if not used_saved:
+        found = client.location_list  # None if the portal's answer was incomplete
+        if found is not None and devices:
+            await _async_save(cache, account, found)
+        elif found is not None:
+            # A complete answer with no thermostats: keep nothing stale.
+            try:
+                await cache.store.async_remove()
+            except Exception as ex:  # noqa: BLE001 - the cache is best effort
+                _LOGGER.warning(
+                    "Couldn't remove the location list (%s)", type(ex).__name__
+                )
+
     if len(devices) == 0:
         raise ConfigEntryError(
             translation_domain=DOMAIN,
@@ -100,12 +261,38 @@ async def async_setup_entry(
     config_entry.runtime_data = HoneywellData(config_entry.entry_id, client, devices)
     await hass.config_entries.async_forward_entry_setups(config_entry, PLATFORMS)
 
+    if used_saved:
+        config_entry.async_create_background_task(
+            hass,
+            _async_check_locations(
+                hass, config_entry.entry_id, cache, account, client, saved
+            ),
+            name="honeywell location check",
+        )
+
 
 async def async_unload_entry(
     hass: HomeAssistant, config_entry: HoneywellConfigEntry
 ) -> None:
     """Unload the config and platforms."""
     await hass.config_entries.async_unload_platforms_or_raise(config_entry, PLATFORMS)
+
+
+async def async_remove_entry(
+    hass: HomeAssistant, config_entry: HoneywellConfigEntry
+) -> None:
+    """Remove the saved location list, after any save still in progress."""
+    cache = hass.data.get(LOCATION_CACHE, {}).pop(config_entry.entry_id, None)
+    if cache is None:
+        cache = _LocationCache(
+            Store(hass, STORE_VERSION, f"{DOMAIN}.locations.{config_entry.entry_id}")
+        )
+    if cache.pending_save is not None:
+        await asyncio.gather(cache.pending_save, return_exceptions=True)
+    try:
+        await cache.store.async_remove()
+    except Exception as ex:  # noqa: BLE001 - the cache is best effort
+        _LOGGER.warning("Couldn't remove the location list (%s)", type(ex).__name__)
 
 
 @dataclass
