@@ -21,7 +21,7 @@ home-assistant/core pull request.
 
 ## Test
 
-All three scripts run in a throwaway 2026.12.2 container. They share
+The two runners run in a throwaway 2026.12.2 container and share
 `ha-test-env.sh`, which mounts:
 
 - core's tests at tag 2026.12.2 as `/core`: a sparse checkout of
@@ -40,7 +40,8 @@ The scripts:
   integration, and `check-pristine.sh` refuses to run unless every file in
   `overlay.txt` matches `pristine.sha256`.
 - `test-check-pristine.sh DIR` runs contaminated fixtures for that check, given
-  a folder of the pristine files.
+  a folder of the pristine files. It needs only a POSIX shell and
+  `sha256sum`, not the container.
 
 `analysis/analyze_timing.py` applies the measurement rules from fork issue #5's
 plan to the collected lines. `analysis/test_analyze_timing.py` tests it against

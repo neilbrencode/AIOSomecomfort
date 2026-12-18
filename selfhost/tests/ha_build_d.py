@@ -29,7 +29,9 @@ import analyze_timing  # noqa: E402
 
 TIMING_LOGGER = "homeassistant.components.honeywell.timing"
 CLIENT_CLASS = "homeassistant.components.honeywell.aiosomecomfort.AIOSomeComfort"
-LATE = "took longer than the scheduled update interval"
+# The exact warning the analyzer counts, so this also checks Home Assistant
+# 2026.12.2 still words it that way.
+LATE = analyze_timing.LATE
 SECRETS = ("1234567", "device1", "fake", "SECRET-MESSAGE")
 
 
