@@ -70,8 +70,14 @@ class FakePortal:
 
     def __init__(self):
         self.locations = [
-            {"LocationID": 1, "Devices": [{"DeviceID": 1001, "Name": "Hall", "MacID": "A"}]},
-            {"LocationID": 2, "Devices": [{"DeviceID": 2002, "Name": "Den", "MacID": "B"}]},
+            {
+                "LocationID": 1,
+                "Devices": [{"DeviceID": 1001, "Name": "Hall", "MacID": "A"}],
+            },
+            {
+                "LocationID": 2,
+                "Devices": [{"DeviceID": 2002, "Name": "Den", "MacID": "B"}],
+            },
         ]
         self.removed = set()
         self.log = []

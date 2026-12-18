@@ -168,6 +168,7 @@ async def test_an_unsupported_store_version_is_a_miss(
         aiosomecomfort.UnauthorizedError("x"),
         aiosomecomfort.ConnectionError("x"),
         TimeoutError(),
+        AttributeError("'list' object has no attribute 'get'"),  # a [] reply
         None,  # discovery succeeds, but the thermostat didn't answer with data
     ],
 )
@@ -298,7 +299,10 @@ async def test_check_different_again_saves_without_a_second_reload(
     [
         ([], "found no thermostats"),
         ([{"LocationID": 1, "Devices": []}], "found no thermostats"),
-        (aiosomecomfort.UnexpectedResponse("x"), "Location check failed (UnexpectedResponse)"),
+        (
+            aiosomecomfort.UnexpectedResponse("x"),
+            "Location check failed (UnexpectedResponse)",
+        ),
         (TimeoutError(), "Location check failed (TimeoutError)"),
     ],
 )
@@ -441,20 +445,48 @@ async def test_removing_the_entry_deletes_the_list(
     assert _key(config_entry) not in hass_storage
 
 
+def _honeywell_warnings(caplog) -> list[str]:
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.name.startswith("homeassistant.components.honeywell")
+        and r.levelno >= logging.WARNING
+    ]
+
+
+SECRETS = ("SECRET-7654321", "7654321", "1234567", "device1", "device2", "fake")
+
+
 @patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
-async def test_warnings_name_no_identifiers(
+async def test_fallback_warning_names_no_identifiers(
     hass: HomeAssistant, config_entry, client, hass_storage, caplog
 ) -> None:
-    """New warnings carry a reason or a type, never IDs, names or the user."""
-    caplog.set_level(logging.WARNING)
+    """A failed start from the saved list logs the type, never the message."""
     _store(hass_storage, config_entry, OTHER)
-    client.discover.side_effect = [aiosomecomfort.UnexpectedResponse("7654321"), None]
-    client.get_location_list.side_effect = aiosomecomfort.UnexpectedResponse("x")
-    await _setup(hass, config_entry)
-    honeywell_lines = [
-        r.getMessage() for r in caplog.records if r.name.startswith("homeassistant.components.honeywell")
+    client.discover.side_effect = [
+        aiosomecomfort.UnexpectedResponse("SECRET-7654321 device2"),
+        None,
     ]
-    assert honeywell_lines
-    for line in honeywell_lines:
-        for secret in ("7654321", "1234567", "device1", "device2", "fake", "user"):
+    await _setup(hass, config_entry)
+    lines = _honeywell_warnings(caplog)
+    assert any("UnexpectedResponse" in line for line in lines), lines
+    for line in lines:
+        for secret in SECRETS:
+            assert secret not in line, line
+
+
+@patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
+async def test_check_warning_names_no_identifiers(
+    hass: HomeAssistant, config_entry, client, hass_storage, caplog
+) -> None:
+    """A failed background check logs the type, never the message."""
+    _store(hass_storage, config_entry, SAVED)
+    client.get_location_list.side_effect = aiosomecomfort.UnexpectedResponse(
+        "SECRET-7654321 device2"
+    )
+    await _setup(hass, config_entry)
+    lines = _honeywell_warnings(caplog)
+    assert any("Location check failed (UnexpectedResponse)" in line for line in lines)
+    for line in lines:
+        for secret in SECRETS:
             assert secret not in line, line

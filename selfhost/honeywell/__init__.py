@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import hashlib
 import logging
 
-from aiohttp.client_exceptions import ClientConnectionError, ClientError
+from aiohttp.client_exceptions import ClientConnectionError
 import aiosomecomfort
 
 from homeassistant.config_entries import ConfigEntry
@@ -32,17 +32,9 @@ _LOGGER = logging.getLogger(__name__)
 # portal's location requests, then check the list in the background.
 STORE_VERSION = 1
 LOCATION_CACHE = f"{DOMAIN}_location_cache"
-# A start from the saved list falls back to the portal on these; AuthError,
-# APIRateLimited and cancellation are handled as before.
-SAVED_LIST_FALLBACK_ERRORS = (
-    aiosomecomfort.UnauthorizedError,
-    aiosomecomfort.ConnectionError,
-    aiosomecomfort.UnexpectedResponse,
-    aiosomecomfort.APIError,
-    aiosomecomfort.ConnectionTimeout,
-    TimeoutError,
-    ClientError,
-)
+# A start from the saved list falls back to the portal on any other failure,
+# including a malformed reply from a thermostat the account no longer has.
+SAVED_LIST_PASS_THROUGH = (aiosomecomfort.AuthError, aiosomecomfort.APIRateLimited)
 PLATFORMS = [Platform.CLIMATE, Platform.HUMIDIFIER, Platform.SENSOR, Platform.SWITCH]
 
 MIGRATE_OPTIONS_KEYS = {CONF_COOL_AWAY_TEMPERATURE, CONF_HEAT_AWAY_TEMPERATURE}
@@ -61,14 +53,25 @@ class _LocationCache:
     pending_save: asyncio.Task | None = None
 
 
+def _new_location_cache(hass: HomeAssistant, entry_id: str) -> _LocationCache:
+    return _LocationCache(Store(hass, STORE_VERSION, f"{DOMAIN}.locations.{entry_id}"))
+
+
 def _location_cache(hass: HomeAssistant, entry_id: str) -> _LocationCache:
     """Return the entry's state, creating it with its one Store instance."""
     caches = hass.data.setdefault(LOCATION_CACHE, {})
     if entry_id not in caches:
-        caches[entry_id] = _LocationCache(
-            Store(hass, STORE_VERSION, f"{DOMAIN}.locations.{entry_id}")
-        )
+        caches[entry_id] = _new_location_cache(hass, entry_id)
     return caches[entry_id]
+
+
+def _devices(client: aiosomecomfort.AIOSomeComfort) -> dict:
+    """The client's devices by ID, across its locations."""
+    return {
+        device.deviceid: device
+        for location in client.locations_by_id.values()
+        for device in location.devices_by_id.values()
+    }
 
 
 def _account(username: str) -> str:
@@ -115,17 +118,15 @@ async def _async_discover_saved(
     """Discover from the saved list; False if the portal should be asked."""
     try:
         await client.discover(location_list=saved, replace=True)
-    except SAVED_LIST_FALLBACK_ERRORS as ex:
+    except SAVED_LIST_PASS_THROUGH:
+        raise
+    except Exception as ex:  # noqa: BLE001 - the portal discovery decides
         _LOGGER.warning(
             "Starting from the saved location list failed (%s); asking the portal",
             type(ex).__name__,
         )
         return False
-    devices = [
-        device
-        for location in client.locations_by_id.values()
-        for device in location.devices_by_id.values()
-    ]
+    devices = _devices(client).values()
     if devices and all(device.has_live_data for device in devices):
         return True
     _LOGGER.warning(
@@ -235,10 +236,7 @@ async def async_setup_entry(
             "Failed to initialize the Honeywell client: Connection error"
         ) from ex
 
-    devices = {}
-    for location in client.locations_by_id.values():
-        for device in location.devices_by_id.values():
-            devices[device.deviceid] = device
+    devices = _devices(client)
 
     if not used_saved:
         found = client.location_list  # None if the portal's answer was incomplete
@@ -284,9 +282,7 @@ async def async_remove_entry(
     """Remove the saved location list, after any save still in progress."""
     cache = hass.data.get(LOCATION_CACHE, {}).pop(config_entry.entry_id, None)
     if cache is None:
-        cache = _LocationCache(
-            Store(hass, STORE_VERSION, f"{DOMAIN}.locations.{config_entry.entry_id}")
-        )
+        cache = _new_location_cache(hass, config_entry.entry_id)
     if cache.pending_save is not None:
         await asyncio.gather(cache.pending_save, return_exceptions=True)
     try:
