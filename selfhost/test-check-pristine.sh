@@ -28,8 +28,14 @@ while read -r name; do
     echo "ok: list without $name refused"
   fi
 done < "$here/overlay.txt"
-# A pristine list with no newline after its last line still checks that file.
+# A pristine list with no newline after its last line still checks that file,
+# and still accepts clean files.
 printf '%s' "$(cat "$here/pristine.sha256")" > "$work/no-newline.sha256"
+if ! run "$work/clean" "$work/no-newline.sha256"; then
+  echo "FAIL: clean files rejected when the list has no final newline"; failures=$((failures + 1))
+else
+  echo "ok: clean files accepted when the list has no final newline"
+fi
 last=$(tail -n 1 "$here/overlay.txt")
 rm -rf "$work/dirty"; cp -r "$src" "$work/dirty"
 echo "# contaminated" >> "$work/dirty/$last"

@@ -39,6 +39,18 @@ Rules, as the plan fixes them:
   make a check unknown, and the verdict incomplete.
 - 45 s is not judged: the share of slow replies usable by 45 s is shown, but
   choosing 45 s needs its own run at 45 s.
+
+Known limits; read the numbers, don't only trust the verdict:
+
+- The history export must cover the whole log window. A history that stops
+  early looks the same as an unchanged state, and can't be detected.
+- An update is matched to the request that ends within 0.2 s of it. A
+  refresh that also fetches ``GetData`` (humidifier or dehumidifier
+  thermostats) ends later and goes unmatched, which understates recovery
+  and live share. On a thermostat without them, ``GetData`` runs only at
+  discovery.
+- The verdict is a summary of fixed rules, not a substitute for looking at
+  the request and update counts it prints.
 """
 
 from __future__ import annotations
@@ -291,6 +303,10 @@ def summarize(report: Report) -> dict:
     else:
         checks["availability"] = "fail" if report.unavailable else "pass"
     summary["checks"] = checks
+    summary["assumes"] = (
+        "the history covers the whole log window; one thermostat without"
+        " humidity equipment (GetData only at discovery)"
+    )
     # Shown for interest only: judging 45 s would mean re-checking live share
     # and gaps without the 45-60 s replies, so it needs its own run at 45 s.
     summary["usable recovery by 45 s, share of denominator"] = (
