@@ -153,10 +153,10 @@ async def _async_check_locations(
     """After a start from the saved list, reload once if the account changed."""
     try:
         current = await client.get_location_list()
-    except aiosomecomfort.UnexpectedResponse:
-        # A malformed or possibly truncated answer (e.g. a fifth page): drop
-        # the shortcut, so the next start discovers from the portal and saves
-        # only a complete answer.
+    except aiosomecomfort.IncompleteLocationList:
+        # A malformed or possibly truncated list (e.g. a fifth page), which
+        # asking again won't fix: drop the shortcut, so the next start
+        # discovers from the portal and saves only a complete answer.
         _LOGGER.warning(
             "Location check got an incomplete answer; next start asks the portal"
         )

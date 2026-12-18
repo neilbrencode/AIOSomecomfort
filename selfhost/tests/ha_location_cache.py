@@ -304,6 +304,10 @@ async def test_check_different_again_saves_without_a_second_reload(
             aiosomecomfort.ConnectionError("x"),
             "Location check failed (ConnectionError)",
         ),
+        (
+            aiosomecomfort.UnexpectedResponse("504"),
+            "Location check failed (UnexpectedResponse)",
+        ),
     ],
 )
 @patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
@@ -327,9 +331,9 @@ async def test_check_failures_keep_the_saved_list(
 async def test_an_incomplete_check_answer_drops_the_saved_list(
     hass: HomeAssistant, config_entry, client, hass_storage, caplog
 ) -> None:
-    """A malformed or truncated answer (a fifth page): next start asks the portal."""
+    """A malformed or truncated list (a fifth page): next start asks the portal."""
     _store(hass_storage, config_entry, SAVED)
-    client.get_location_list.side_effect = aiosomecomfort.UnexpectedResponse("x")
+    client.get_location_list.side_effect = aiosomecomfort.IncompleteLocationList("x")
     with patch.object(hass.config_entries, "async_schedule_reload") as reload:
         await _setup(hass, config_entry)
     reload.assert_not_called()
@@ -353,14 +357,18 @@ async def test_rate_limiting_with_a_saved_list_retries_without_the_portal(
 async def test_a_failed_check_save_does_not_reload(
     hass: HomeAssistant, config_entry, client, hass_storage
 ) -> None:
-    """Reload only after the new list was saved."""
+    """The changed list's save is attempted; it fails, so no reload."""
     _store(hass_storage, config_entry, SAVED)
     client.get_location_list.return_value = OTHER
     with (
         patch.object(hass.config_entries, "async_schedule_reload") as reload,
-        patch.object(honeywell.Store, "async_save", side_effect=OSError("disk")),
+        patch.object(
+            honeywell.Store, "async_save", autospec=True, side_effect=OSError("disk")
+        ) as save,
     ):
         await _setup(hass, config_entry)
+    saved_data = [call.args[1] for call in save.await_args_list]
+    assert {"account": _account(config_entry), "locations": OTHER} in saved_data
     reload.assert_not_called()
 
 
