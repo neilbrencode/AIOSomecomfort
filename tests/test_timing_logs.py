@@ -47,7 +47,11 @@ FORBIDDEN = (
     "q=1",
     "SECRET-TYPE",
     "127.0.0.1",
+    "5150",
 )
+
+# A location whose device ID is a valid saved-list ID (digits only).
+SAVED_LOCATION = {"LocationID": 4242, "Devices": [{"DeviceID": 5150, "Name": "T"}]}
 
 LOCATION = {"LocationID": 4242, "Devices": [{"DeviceID": DEVICE_ID, "Name": "T"}]}
 
@@ -107,6 +111,8 @@ class TimingLogTestCase(unittest.IsolatedAsyncioTestCase):
         return web.Response(text=f"{BODY_MARKER} home", content_type="text/html")
 
     async def _locations(self, request):
+        if getattr(self, "page_html", False):
+            return web.Response(text=BODY_MARKER, content_type="text/html")
         page = int(request.query["page"])
         if page == 1:
             self.page1_reached.set()
@@ -365,6 +371,52 @@ class TestStages(TimingLogTestCase):
         requests = self.request_lines()
         self.assertEqual(len(requests), 1, requests)
         self.assertRegex(requests[0], r"^POST /portal/Account/LogOff -> 200 text/html,")
+
+
+class TestSavedListStages(TimingLogTestCase):
+    """Timing lines for a start from a saved list and for the background check."""
+
+    async def test_a_saved_list_discovery_has_its_own_summary(self):
+        """No location requests, two device requests, labelled as a saved list."""
+        self.pages = {1: [SAVED_LOCATION]}
+        client = self._make_client()
+        await self._within_watchdog(client.discover())
+        saved = client.location_list
+        self.assertIsNotNone(saved)
+        self._clear_records()
+        cached = self._make_client()
+        await self._within_watchdog(cached.discover(location_list=saved))
+        requests = self.request_lines()
+        self.assertFalse(any("GetLocationListData" in r for r in requests), requests)
+        self.assertEqual(len(requests), 2, requests)
+        self.assertRegex(
+            self.stage_line("discover (saved list)"),
+            r"^discover \(saved list\): ok, 1 locations, 1 devices, 0 skipped,"
+            r" 2 requests, \d+\.\d s$",
+        )
+
+    async def test_the_check_has_its_own_summary(self):
+        """get_location_list() logs its pages and a check locations summary."""
+        self.pages = {1: [SAVED_LOCATION]}
+        client = self._make_client()
+        await self._within_watchdog(client.get_location_list())
+        pages = [r for r in self.request_lines() if "GetLocationListData" in r]
+        self.assertEqual(len(pages), 2, pages)
+        self.assertRegex(
+            self.stage_line("check locations"),
+            r"^check locations: ok, 1 locations, 2 requests, \d+\.\d s$",
+        )
+
+    async def test_a_failed_check_names_only_the_type(self):
+        """A non-JSON page fails the check by exception type alone."""
+        client = self._make_client()
+        self.page_html = True
+        with self.assertRaises(aiosomecomfort.UnexpectedResponse):
+            await self._within_watchdog(client.get_location_list())
+        self.assertRegex(
+            self.stage_line("check locations"),
+            r"^check locations: UnexpectedResponse, 0 locations, 1 requests, ",
+        )
 
 
 class TestFailures(TimingLogTestCase):
