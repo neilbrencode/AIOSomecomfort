@@ -13,6 +13,7 @@ import aiosomecomfort
 from aiosomecomfort import canonical_location_list, normalize_location_list
 from aiosomecomfort.exceptions import ConnectionError as SomeComfortConnectionError
 from aiosomecomfort.exceptions import (
+    IncompleteLocationList,
     UnauthorizedError,
     UnexpectedResponse,
 )
@@ -625,8 +626,25 @@ class TestGetLocationList(PortalTestCase):
     async def test_four_full_pages_raise(self):
         """A list that may go past page 4 is never taken for the inventory."""
         self.pages = [[_location(n, _device(n * 10))] for n in range(1, 5)]
-        with self.assertRaises(UnexpectedResponse):
+        with self.assertRaises(IncompleteLocationList):
             await self.within_watchdog(self.client.get_location_list())
+
+    async def test_only_lasting_problems_are_incomplete_lists(self):
+        """A malformed record is IncompleteLocationList; HTML, bad JSON and 504 aren't."""
+        self.pages = [[_location(1, _device(10)), {"LocationID": 2}]]
+        with self.assertRaises(IncompleteLocationList):
+            await self.within_watchdog(self.client.get_location_list())
+        passing = {
+            "html": lambda: web.Response(text="<html>", content_type="text/html"),
+            "bad json": lambda: web.Response(text="[", content_type="application/json"),
+            "504": lambda: web.Response(status=504),
+        }
+        for name, respond in passing.items():
+            with self.subTest(name):
+                self.page_responses = {1: respond}
+                with self.assertRaises(UnexpectedResponse) as caught:
+                    await self.within_watchdog(self.client.get_location_list())
+                self.assertNotIsInstance(caught.exception, IncompleteLocationList)
 
     async def test_status_handling_matches_discovery(self):
         """Same status order as today: 401/403, then 5xx or redirect, then other."""

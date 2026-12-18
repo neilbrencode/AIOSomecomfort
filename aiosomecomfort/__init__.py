@@ -372,7 +372,7 @@ class AIOSomeComfort(object):
 
         if not ended:
             if strict:
-                raise UnexpectedResponse("The location list may go past page 4.")
+                raise IncompleteLocationList("The location list may go past page 4.")
             complete = False
         return json_responses, complete
 
@@ -381,14 +381,16 @@ class AIOSomeComfort(object):
         """Fetch the account's locations and devices, without building devices.
 
         Returns the same normalized entries as ``location_list``.  Strict: a
-        page that isn't a JSON list, or any malformed record, raises
-        ``UnexpectedResponse`` instead of being skipped, so an incomplete
-        answer is never mistaken for the account's inventory.
+        page that isn't a JSON list raises ``UnexpectedResponse`` instead of
+        being skipped, so an incomplete answer is never mistaken for the
+        account's inventory.  A malformed record, or a list that may go past
+        the last page, raises ``IncompleteLocationList`` (a subclass): asking
+        again won't fix those.
         """
         raw, _ = await self._fetch_location_pages(strict=True)
         entries, complete = normalize_location_list(raw)
         if not complete:
-            raise UnexpectedResponse("The location list has a malformed record.")
+            raise IncompleteLocationList("The location list has a malformed record.")
         return entries
 
     async def get_data(self, thermostat_id: str) -> str:
