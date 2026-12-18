@@ -67,7 +67,8 @@ class Device(object):
         latest = data.get("latestData") if isinstance(data, dict) else None
         live = (
             isinstance(data, dict)
-            and bool(data.get("success"))
+            and data.get("success") in (True, 1)
+            and not isinstance(data.get("success"), float)
             and isinstance(latest, dict)
             and isinstance(latest.get("uiData"), dict)
             and len(latest["uiData"]) > 0
@@ -92,7 +93,8 @@ class Device(object):
     def has_live_data(self) -> bool:
         """Whether the last refresh completed with a successful reply and data.
 
-        Data means a non-empty ``uiData`` block, which every thermostat reply
+        Successful means ``success`` is ``true`` (or ``1``); data means a
+        non-empty ``uiData`` block, which every thermostat reply
         carries.  False while a refresh is under way and after one that
         raised.  With overlapping refreshes of one device, it describes the
         most recent one to finish.  This is the bar a thermostat on the

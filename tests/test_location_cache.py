@@ -138,6 +138,21 @@ class TestNormalizeLocationList(unittest.TestCase):
         self.assertNotEqual(a, b)
         self.assertEqual(canonical_location_list(a), canonical_location_list(b))
 
+    def test_changed_inventories_compare_unequal(self):
+        """An added, removed or renamed thermostat changes the canonical form."""
+        base, _ = normalize_location_list([_location(1, _device(10), _device(11))])
+        for changed_raw in (
+            [_location(1, _device(10), _device(11), _device(12))],
+            [_location(1, _device(10))],
+            [_location(1, _device(10), _device(11, "Renamed"))],
+            [_location(1, _device(10), _device(11)), _location(2)],
+        ):
+            with self.subTest(changed=changed_raw):
+                changed, _ = normalize_location_list(changed_raw)
+                self.assertNotEqual(
+                    canonical_location_list(base), canonical_location_list(changed)
+                )
+
     def test_order_is_kept_and_canonical_order_is_deterministic(self):
         """Entries keep their order; canonical order sorts by type, then ID."""
         entries, _ = normalize_location_list(
@@ -301,12 +316,16 @@ class TestLocationListSnapshot(PortalTestCase):
         plain = asyncio.ensure_future(self.client.discover())
         await self.within_watchdog(paused.wait())
         self._page_override = None
-        await self.within_watchdog(self.client.discover(location_list=[], replace=True))
-        self.assertEqual(self.client.locations_by_id, {})
-        self.pages = []
+        await self.within_watchdog(
+            self.client.discover(
+                location_list=[_location(5, _device(50))], replace=True
+            )
+        )
+        self.assertEqual(list(self.client.locations_by_id), [5])
+        self.pages = [[_location(6, _device(60))]]
         release.set()
         await self.within_watchdog(plain)
-        self.assertEqual(self.client.locations_by_id, {})
+        self.assertEqual(sorted(self.client.locations_by_id), [5, 6])
 
     async def test_a_failed_discovery_leaves_it_unchanged(self):
         """The snapshot is committed only when discover() returns."""
@@ -433,6 +452,12 @@ class TestHasLiveData(PortalTestCase):
         empty["latestData"] = {}
         no_ui = _live_reply()
         no_ui["latestData"]["uiData"] = {}
+        string_false = _live_reply()
+        string_false["success"] = "false"
+        string_zero = _live_reply()
+        string_zero["success"] = "0"
+        numeric_one = _live_reply()
+        numeric_one["success"] = 1
         devices = await self._devices(
             {
                 "10": failed,
@@ -441,8 +466,14 @@ class TestHasLiveData(PortalTestCase):
                 "13": _live_reply(),
                 "14": empty,
                 "15": no_ui,
+                "16": string_false,
+                "17": string_zero,
+                "18": numeric_one,
             }
         )
+        self.assertFalse(devices[16].has_live_data)
+        self.assertFalse(devices[17].has_live_data)
+        self.assertTrue(devices[18].has_live_data)
         self.assertFalse(devices[14].has_live_data)
         self.assertFalse(devices[15].has_live_data)
         self.assertFalse(devices[10].has_live_data)
