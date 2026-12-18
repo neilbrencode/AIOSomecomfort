@@ -306,12 +306,16 @@ class AIOSomeComfort(object):
         Lenient (discovery): a page that isn't a JSON list is used as today
         (skipped, or extended as given) and marks the result incomplete.
         Strict (``get_location_list``): such a page raises
-        ``UnexpectedResponse``.  Status handling is the same in both.
+        ``UnexpectedResponse``.  Status handling is the same in both.  The
+        list is complete only if the last page fetched was empty: four full
+        pages may not be all of them.
         """
         json_responses: list = []
         complete = True
         url = f"{self._baseurl}/portal/Location/GetLocationListData/"
+        ended = False  # whether the last page fetched was an empty list
         for page in range(1, 5):  # pages 1 - 4
+            ended = False
             params = {"page": page, "filter": ""}
             resp = await self._session.post(url, params=params, headers=self._headers)
             self._update_auth_cookie(resp)
@@ -363,8 +367,13 @@ class AIOSomeComfort(object):
                 if strict:
                     raise UnexpectedResponse(f"Location page {page} is not a list.")
                 complete = False
+            ended = page_locations == []
             json_responses.extend(page_locations)
 
+        if not ended:
+            if strict:
+                raise UnexpectedResponse("The location list may go past page 4.")
+            complete = False
         return json_responses, complete
 
     @_convert_errors
