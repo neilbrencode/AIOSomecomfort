@@ -163,6 +163,7 @@ class TestNormalizeLocationList(unittest.TestCase):
             [_location(1, _device(10), _device(11), _device(12))],
             [_location(1, _device(10))],
             [_location(1, _device(10), _device(11, "Renamed"))],
+            [_location(1, _device(10), _device(11, mac="00D02D0000FF"))],
             [_location(1, _device(10), _device(11)), _location(2)],
         ):
             with self.subTest(changed=changed_raw):
@@ -531,6 +532,28 @@ class TestHasLiveData(PortalTestCase):
 
 class TestHasLiveDataAfterAFailure(PortalTestCase):
     """has_live_data describes the last refresh, even one that raised."""
+
+    async def test_it_is_false_while_a_refresh_is_running(self):
+        """Live before, then false until the next refresh has finished."""
+        await self.within_watchdog(self.client.discover())
+        device = self.client.default_device
+        self.assertTrue(device.has_live_data)
+        started = asyncio.Event()
+        release = asyncio.Event()
+        real = self.client.get_thermostat_data
+
+        async def slow(device_id):
+            started.set()
+            await release.wait()
+            return await real(device_id)
+
+        self.client.get_thermostat_data = slow
+        refresh = asyncio.ensure_future(device.refresh())
+        await self.within_watchdog(started.wait())
+        self.assertFalse(device.has_live_data)
+        release.set()
+        await self.within_watchdog(refresh)
+        self.assertTrue(device.has_live_data)
 
     async def test_a_failure_in_the_second_request_clears_it(self):
         """A good CheckDataSession reply, then GetData fails: not live."""
