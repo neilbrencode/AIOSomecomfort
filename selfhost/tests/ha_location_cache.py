@@ -129,8 +129,7 @@ async def test_an_unusable_saved_list_is_a_miss(
     await _setup(hass, config_entry)
     assert config_entry.state is ConfigEntryState.LOADED
     client.discover.assert_awaited_once_with(replace=True)
-    if locations:
-        assert "Saved location list is incomplete or empty" in caplog.text
+    assert "Saved location list is incomplete or empty" in caplog.text
 
 
 @patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
@@ -488,6 +487,64 @@ async def test_removing_during_a_save_leaves_no_file(
         await hass.async_block_till_done(wait_background_tasks=True)
     assert _key(config_entry) not in hass_storage
     reload.assert_not_called()
+
+
+@patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
+async def test_a_reload_during_a_save_waits_for_it(
+    hass: HomeAssistant, config_entry, client, hass_storage
+) -> None:
+    """A reload while a check saves reads the saved result; removal leaves no file."""
+    _store(hass_storage, config_entry, SAVED)
+    client.get_location_list.side_effect = [OTHER, OTHER]
+    saving = asyncio.Event()
+    release = asyncio.Event()
+    real_save = honeywell.Store.async_save
+    calls = 0
+
+    async def first_save_blocked(store, data):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            saving.set()
+            await release.wait()
+        return await real_save(store, data)
+
+    with (
+        patch.object(hass.config_entries, "async_schedule_reload"),
+        patch.object(honeywell.Store, "async_save", first_save_blocked),
+    ):
+        config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await asyncio.wait_for(saving.wait(), 5)
+        reload = hass.async_create_task(
+            hass.config_entries.async_reload(config_entry.entry_id)
+        )
+        await asyncio.sleep(0.05)
+        assert not reload.done()  # setup is waiting for the save
+        release.set()
+        await reload
+        await hass.async_block_till_done(wait_background_tasks=True)
+        # The reloaded setup started from the list the check saved.
+        assert client.discover.await_args_list[-1].kwargs == {
+            "location_list": OTHER,
+            "replace": True,
+        }
+        await hass.config_entries.async_remove(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+    assert _key(config_entry) not in hass_storage
+
+
+@patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)
+async def test_removing_an_entry_that_was_never_loaded_deletes_the_list(
+    hass: HomeAssistant, config_entry, hass_storage
+) -> None:
+    """A list left from an earlier run is removed even if the entry didn't load."""
+    _store(hass_storage, config_entry, SAVED)
+    config_entry.add_to_hass(hass)
+    assert honeywell.LOCATION_CACHE not in hass.data
+    await hass.config_entries.async_remove(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _key(config_entry) not in hass_storage
 
 
 @patch("homeassistant.components.honeywell.UPDATE_LOOP_SLEEP_TIME", 0)

@@ -7,7 +7,12 @@ set -e
 sed -e '/^python3 -m pytest/d' -e '/^cp \/selfhost\/honeywell\/__init__.py/d' \
   -e '/^cp \/selfhost\/tests\/ha_location_cache/d' /selfhost/run-ha-tests.sh > /tmp/setup.sh
 . /tmp/setup.sh
-sha256sum "$HW/__init__.py"
+# The built-in integration must be the one 2026.12.2 ships (see PATCH.md).
+PRISTINE=2af52904031d6b99ae312cdd69debd5366da4f8f9aa5636fa819e825f253f129
+if [ "$(sha256sum "$HW/__init__.py" | cut -d' ' -f1)" != "$PRISTINE" ]; then
+  echo "built-in honeywell/__init__.py was changed; refusing to run" >&2
+  exit 1
+fi
 # Outside tests/components/honeywell: its conftest replaces the client with a mock.
 mkdir -p tests/components/honeywell_smoke
 touch tests/components/honeywell_smoke/__init__.py

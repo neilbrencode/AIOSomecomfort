@@ -112,6 +112,13 @@ async def _async_save(cache: _LocationCache, account: str, entries: list) -> boo
     return True
 
 
+async def _async_wait_pending_save(cache: _LocationCache) -> None:
+    """Let a save from an earlier check finish before reading or removing."""
+    if cache.pending_save is not None:
+        await asyncio.gather(cache.pending_save, return_exceptions=True)
+        cache.pending_save = None
+
+
 async def _async_remove_saved(cache: _LocationCache) -> None:
     try:
         await cache.store.async_remove()
@@ -225,6 +232,7 @@ async def async_setup_entry(
     # cookies can still leak into other integrations when using the shared
     # session. See issue #147395.
     cache = _location_cache(hass, config_entry.entry_id)
+    await _async_wait_pending_save(cache)  # e.g. a reload while a check saves
     account = _account(username)
     saved = await _async_load_saved(cache, account)
 
@@ -294,8 +302,7 @@ async def async_remove_entry(
     cache = hass.data.get(LOCATION_CACHE, {}).pop(config_entry.entry_id, None)
     if cache is None:
         cache = _new_location_cache(hass, config_entry.entry_id)
-    if cache.pending_save is not None:
-        await asyncio.gather(cache.pending_save, return_exceptions=True)
+    await _async_wait_pending_save(cache)
     await _async_remove_saved(cache)
 
 
