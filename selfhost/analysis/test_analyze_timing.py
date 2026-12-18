@@ -138,6 +138,22 @@ class TestBoundariesAndAttribution(unittest.TestCase):
         self.assertTrue(self.summary["verdict"].startswith("inconclusive"))
 
 
+class TestMatching(unittest.TestCase):
+    """An update matches exactly one request, or none."""
+
+    def test_two_requests_near_one_update_match_neither(self):
+        """Two polling requests within 0.2 s of a live update: no usable credit."""
+        lines = [
+            _lib(100.0, f"{REQ} -> 200 application/json, 40.0 s"),
+            _lib(100.1, f"{REQ} -> 200 application/json, 40.0 s"),
+            _update(100.15, "climate update: live, relogin no, 40.2 s"),
+        ]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines))
+        self.assertEqual(summary["updates without a single matched request"], 1)
+        self.assertEqual(summary["recovered by 60 s, usable"], 0)
+        self.assertEqual(summary["recovered by 60 s, transport"], 2)
+
+
 class TestVerdict(unittest.TestCase):
     """Each threshold on its own, with every other one passing."""
 
@@ -208,6 +224,14 @@ class TestVerdict(unittest.TestCase):
         for i in range(100):
             lines += _poll(100 + 90 * i, 40.0)
         summary = analyze_timing.summarize(analyze_timing.parse(lines))
+        self.assertTrue(summary["verdict"].startswith("incomplete"))
+
+    def test_an_empty_history_gives_no_verdict(self):
+        """An empty export (wrong entity, nothing recorded) is no evidence."""
+        lines = []
+        for i in range(100):
+            lines += _poll(100 + 90 * i, 40.0)
+        summary = analyze_timing.summarize(analyze_timing.parse(lines, []))
         self.assertTrue(summary["verdict"].startswith("incomplete"))
 
     def test_more_than_one_thermostat_gives_no_verdict(self):

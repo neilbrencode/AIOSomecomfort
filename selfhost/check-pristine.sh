@@ -13,7 +13,8 @@ if [ "$expected" != "$listed" ]; then
   echo "pristine inventory mismatch: expected [$expected] listed [$listed]" >&2
   exit 1
 fi
-while read -r hash name; do
+# "|| [ -n ... ]" also reads a last line with no newline after it.
+while read -r hash name || [ -n "$hash" ]; do
   name=${name#\*}
   actual=$(sha256sum "$dir/$name" | cut -d' ' -f1)
   if [ "$actual" != "$hash" ]; then

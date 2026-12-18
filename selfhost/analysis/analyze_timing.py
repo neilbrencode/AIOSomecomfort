@@ -166,7 +166,7 @@ def parse(lines, history=None) -> Report:
         ]
         if len(candidates) == 1:
             update.request = candidates[0]
-    if history is not None:
+    if history:  # an empty export is no evidence of availability
         report.have_history = True
         down = None
         for state in sorted(history, key=lambda s: s["last_changed"]):

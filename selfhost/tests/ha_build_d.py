@@ -8,6 +8,7 @@ selfhost/run-ha-tests.sh. Uses core's fixtures (a mocked AIOSomeComfort).
 import asyncio
 import datetime as dt
 import logging
+import sys
 from unittest.mock import patch
 
 import aiosomecomfort
@@ -20,6 +21,11 @@ from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.util.dt import utcnow
+
+# The analyzer's own line grammar, so the emitted line and the analysis
+# can't drift apart (/selfhost is mounted by run-ha-tests.sh).
+sys.path.insert(0, "/selfhost/analysis")
+import analyze_timing  # noqa: E402
 
 TIMING_LOGGER = "homeassistant.components.honeywell.timing"
 CLIENT_CLASS = "homeassistant.components.honeywell.aiosomecomfort.AIOSomeComfort"
@@ -114,7 +120,9 @@ async def test_the_reauth_step_builds_its_client_with_the_timeout(
 async def _blocked_poll(hass, config_entry, device, interval, caplog):
     """Set up with this poll interval, then hold the next refresh pending.
 
-    Returns the release event and the refresh call count so far.
+    Returns the time the poll began and the event that releases the refresh.
+    The harness schedules the next poll one interval after the real time the
+    poll began, so "N seconds into the poll" is start + N.
     """
     with patch.object(climate, "SCAN_INTERVAL", dt.timedelta(seconds=interval)):
         await _setup(hass, config_entry)
@@ -141,8 +149,9 @@ async def test_a_61_second_poll_runs_late_with_a_60_second_interval(
     """Negative control: a 60 s interval logs a late update for a 61 s refresh."""
     caplog.set_level(logging.WARNING)
     start, release = await _blocked_poll(hass, config_entry, device, 60, caplog)
-    # 60 s after the poll began, the refresh (61 s) is still running.
-    async_fire_time_changed(hass, start + dt.timedelta(seconds=120))
+    # 61 s into the poll the refresh is still running, and the 60 s interval
+    # has already called the next poll.
+    async_fire_time_changed(hass, start + dt.timedelta(seconds=61))
     await hass.async_block_till_done()
     assert LATE in caplog.text
     assert device.refresh.await_count == 1  # the second poll was skipped
@@ -156,11 +165,16 @@ async def test_a_61_second_poll_fits_a_90_second_interval(
     """The 90 s interval: no late update, and the new state is published."""
     caplog.set_level(logging.WARNING)
     start, release = await _blocked_poll(hass, config_entry, device, 90, caplog)
+    # 61 s into the poll the refresh is still running; the next poll isn't due.
+    async_fire_time_changed(hass, start + dt.timedelta(seconds=61))
+    await hass.async_block_till_done()
+    assert LATE not in caplog.text
+    assert device.refresh.await_count == 1
     release.set()  # the refresh finishes at 61 s, before the next poll
     await hass.async_block_till_done()
     entity_id = next(iter(hass.states.async_entity_ids("climate")))
     assert hass.states.get(entity_id).attributes["current_temperature"] == 23
-    async_fire_time_changed(hass, start + dt.timedelta(seconds=180))
+    async_fire_time_changed(hass, start + dt.timedelta(seconds=91))
     await hass.async_block_till_done()
     assert LATE not in caplog.text
     assert device.refresh.await_count == 2
@@ -278,7 +292,7 @@ async def test_each_update_logs_one_timing_line(
     lines = _timing_lines(caplog)
     assert len(lines) == 1, lines
     assert lines[0].startswith(expected), lines[0]
-    assert lines[0].endswith(" s")
+    assert analyze_timing.UPDATE.match(lines[0]), lines[0]
 
 
 async def test_an_unexpected_reply_in_a_relogin_still_propagates(
