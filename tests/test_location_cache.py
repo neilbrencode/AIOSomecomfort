@@ -3,6 +3,7 @@
 import asyncio
 import datetime
 import json
+import socket
 import unittest
 
 import aiohttp
@@ -75,6 +76,8 @@ class TestNormalizeLocationList(unittest.TestCase):
             "",
             "0",
             "000",
+            "\u0661",
+            "\u00b2",
             "1" * 21,
             10**20,
             0,
@@ -426,6 +429,13 @@ class TestDiscoverFromSavedList(PortalTestCase):
         await self.within_watchdog(self.client.discover(location_list=[]))
         self.assertEqual(self.requests, [])
         self.assertEqual(self.client.locations_by_id, {})
+        self.assertEqual(self.client.location_list, [])
+
+    async def test_an_empty_portal_account_is_an_empty_list_not_none(self):
+        """No locations on the portal is a complete, empty inventory."""
+        self.pages = []
+        await self.within_watchdog(self.client.discover())
+        self.assertEqual(self.client.location_list, [])
 
     async def test_malformed_entries_are_dropped_before_any_request(self):
         """A null Devices or an ID with a slash never reaches the portal."""
@@ -584,6 +594,15 @@ class TestGetLocationList(PortalTestCase):
                 self.pages = pages if pages is not None else [[_location(1)], []]
                 with self.assertRaises(UnexpectedResponse):
                     await self.within_watchdog(self.client.get_location_list())
+
+    async def test_a_refused_connection_is_the_library_connection_error(self):
+        """aiohttp errors are converted, as in discover()."""
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            closed_port = sock.getsockname()[1]
+        self.client._baseurl = f"http://127.0.0.1:{closed_port}"
+        with self.assertRaises(SomeComfortConnectionError):
+            await self.within_watchdog(self.client.get_location_list())
 
     async def test_status_handling_matches_discovery(self):
         """Same status order as today: 401/403, then 5xx or redirect, then other."""
