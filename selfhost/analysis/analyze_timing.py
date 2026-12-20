@@ -238,7 +238,7 @@ def parse(lines, history=None) -> Report:
         report.have_history = True
         report.history_start = min(_time(h["last_changed"]) for h in history)
         down = None
-        for state in sorted(history, key=lambda s: s["last_changed"]):
+        for state in sorted(history, key=lambda s: _time(s["last_changed"])):
             when = _time(state["last_changed"])
             if state["state"] == "unavailable" and down is None:
                 down = when
@@ -406,15 +406,17 @@ def _runs(report: Report, live_times: list, denominator: list) -> list[dict]:
             else dt.datetime.max.replace(tzinfo=dt.UTC)
         )
         stops = [w for w, k in report.markers if k == "stopped" and start < w < end]
-        live = [t for t in live_times if start <= t < end]
+        if stops:
+            end = stops[0]  # what follows a clean stop isn't this run's
+        live = [t for t in live_times if start <= t <= end]
         runs.append(
             {
                 "started": _show(start),
                 "stopped": _show(stops[0]) if stops else "no stop marker",
-                "updates": sum(1 for u in report.updates if start <= u.end < end),
+                "updates": sum(1 for u in report.updates if start <= u.end <= end),
                 "live updates": len(live),
                 "requests over 30 s": sum(
-                    1 for r in denominator if start <= r.end < end
+                    1 for r in denominator if start <= r.end <= end
                 ),
                 "first live after start (s)": (
                     round((live[0] - start).total_seconds(), 1) if live else None

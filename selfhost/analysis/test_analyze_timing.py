@@ -454,19 +454,26 @@ class TestCommandLine(unittest.TestCase):
             "2026-03-08 03:01:00.000-07:00",
             "2026-03-08 03:02:30.000-07:00",
         ):
-            request = (
-                f"{stamp} DEBUG (MainThread) [somecomfort.timing] {REQ}"
-                " -> 200 application/json, 0.5 s"
-            )
-            update = (
-                f"{stamp} DEBUG (MainThread) [custom_components.honeywell.timing]"
-                " climate update: live, relogin no, 0.5 s"
-            )
-            lines += [request, update]
+            lines += _live_poll_at(stamp)
         summary = analyze_timing.summarize(analyze_timing.parse(lines))
         self.assertEqual(summary["longest gap between usable replies (s)"], 90.0)
         self.assertEqual(summary["gaps over 6 minutes"], 0)
         self.assertEqual(summary["updates without a single matched request"], 0)
+
+    def test_history_across_a_fall_back_change_is_read_in_time_order(self):
+        """01:55-07:00 comes before 01:05-08:00: the outage ended before the lines."""
+        stamps = [f"2026-11-01 01:{15 + 2 * i:02d}:00.000-08:00" for i in range(3)]
+        lines = []
+        for stamp in stamps:
+            lines += _live_poll_at(stamp)
+        history = [
+            {"state": "heat", "last_changed": "2026-11-01T01:00:00-07:00"},
+            {"state": "unavailable", "last_changed": "2026-11-01T01:55:00-07:00"},
+            {"state": "heat", "last_changed": "2026-11-01T01:05:00-08:00"},
+        ]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines, history))
+        self.assertEqual(summary["unavailable periods"], 0)
+        self.assertEqual(summary["checks"]["availability"], "pass")
 
     def test_a_log_with_unrelated_json_lines_is_still_a_log(self):
         lines = ['{"not": "history"}', "[1, 2"]
@@ -492,6 +499,18 @@ class TestRuns(unittest.TestCase):
         history = [{"state": "heat", "last_changed": _at(0)}]
         self.summary = analyze_timing.summarize(analyze_timing.parse(lines, history))
 
+    def test_records_after_a_stop_are_not_that_runs(self):
+        """A plain log's updates after a clean stop don't count for the run."""
+        lines = [_update(0, "timing file: started")]
+        lines += [line for i in range(3) for line in _poll(100 + 90 * i, 40.0)]
+        lines += [_update(500, "timing file: stopped")]
+        lines += [line for i in range(4) for line in _poll(3600 + 90 * i, 40.0)]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines))
+        (run,) = summary["runs (from timing file markers)"]
+        self.assertEqual(run["updates"], 3)
+        self.assertEqual(run["live updates"], 3)
+        self.assertEqual(run["requests over 30 s"], 3)
+
     def test_runs_are_listed(self):
         runs = self.summary["runs (from timing file markers)"]
         self.assertEqual(len(runs), 2)
@@ -514,6 +533,19 @@ class TestRuns(unittest.TestCase):
         first, last = self.summary["collected"]
         self.assertEqual(first, _shown(0))
         self.assertEqual(last, _shown(1600.05))
+
+
+def _live_poll_at(stamp: str) -> list[str]:
+    """A live poll's request and update lines at a written time, offset included."""
+    request = (
+        f"{stamp} DEBUG (MainThread) [somecomfort.timing] {REQ}"
+        " -> 200 application/json, 0.5 s"
+    )
+    update = (
+        f"{stamp} DEBUG (MainThread) [custom_components.honeywell.timing]"
+        " climate update: live, relogin no, 0.5 s"
+    )
+    return [request, update]
 
 
 def _shown(seconds: float) -> str:
