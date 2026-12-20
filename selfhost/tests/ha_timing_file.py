@@ -5,6 +5,7 @@ with the override's files copied over the built-in ones; see
 selfhost/run-ha-tests.sh. Uses core's fixtures (a mocked AIOSomeComfort).
 """
 
+import asyncio
 import datetime as dt
 import logging
 import logging.handlers
@@ -15,21 +16,25 @@ from typing import Self
 from unittest.mock import patch
 
 import pytest
+from pytest_homeassistant.common import async_fire_time_changed
 
 from homeassistant.components import honeywell as integration
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_CLOSE
 from homeassistant.core import HomeAssistant
+from homeassistant.util.dt import utcnow
 
 # The analyzer's own line grammar, so the file and the analysis can't drift
 # apart (/selfhost is mounted by run-ha-tests.sh).
 sys.path.insert(0, "/selfhost/analysis")
 import analyze_timing  # noqa: E402
 
-LIBRARY = integration._LIBRARY_TIMING
-COMPONENT = integration._COMPONENT_TIMING
-CLIMATE = integration._CLIMATE
-LATE = integration._LATE_FORMAT
+# Written out, not taken from the code under test, so a wrong name there
+# fails here. In this harness the integration is homeassistant.components.
+LIBRARY = "somecomfort.timing"
+COMPONENT = "homeassistant.components.honeywell.timing"
+CLIMATE = "homeassistant.components.climate"
+LATE = "Updating %s %s took longer than the scheduled update interval %s"
 REQUEST = "GET /portal/Device/CheckDataSession/{id} -> 200 application/json, 0.5 s"
 UPDATE = "climate update: live, relogin no, 0.5 s"
 SENTINEL = "SENTINEL-ASPXAUTH-COOKIE"
@@ -160,6 +165,56 @@ async def test_only_this_platforms_late_warning_is_kept(
     assert "Something else" not in text
 
 
+async def test_home_assistants_own_late_warning_lands(
+    hass: HomeAssistant, config_entry, device, timing_dir
+) -> None:
+    """A poll still running when the next is due: Home Assistant's real warning."""
+    config_entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    release = asyncio.Event()
+    started = asyncio.Event()
+
+    async def refresh():
+        started.set()
+        await release.wait()
+
+    device.refresh.side_effect = refresh
+    start = utcnow()
+    async_fire_time_changed(hass, start + dt.timedelta(seconds=90))
+    await asyncio.wait_for(started.wait(), 5)
+    async_fire_time_changed(hass, start + dt.timedelta(seconds=181))
+    await hass.async_block_till_done()
+    release.set()
+    await hass.async_block_till_done()
+    await _close(hass)
+
+    text = _text(timing_dir)
+    assert (
+        "[homeassistant.components.climate] Updating honeywell climate took longer"
+        " than the scheduled update interval 0:01:30"
+    ) in text
+    assert analyze_timing.parse(text.splitlines()).late == 1
+
+
+async def test_a_partial_last_line_keeps_the_start_marker_on_its_own(
+    hass: HomeAssistant, timing_dir
+) -> None:
+    """After a crash mid-write, the next run's start marker is still found."""
+    partial = (
+        "2026-12-19 16:26:47.534-08:00 DEBUG (MainThread) [somecomfort.timing] GET"
+    )
+    (timing_dir / integration.TIMING_FILE).write_text(partial, encoding="utf-8")
+    await _start(hass)
+    await _close(hass)
+
+    lines = _text(timing_dir).splitlines()
+    assert lines[0] == partial
+    assert lines[1].endswith(f"[{COMPONENT}] timing file: started")
+    report = analyze_timing.parse(lines)
+    assert [kind for _, kind in report.markers] == ["started", "stopped"]
+
+
 @pytest.mark.parametrize(
     "args",
     [(), None, ("honeywell",), ("honeywell", "climate", "0:01:30"), {"a": 1}],
@@ -224,11 +279,11 @@ async def test_close_detaches_stops_the_thread_and_closes_the_file(
 ) -> None:
     """After Home Assistant's close event nothing of the timing file is left."""
     timing = await _start(hass)
-    assert all(_ours(name) for name in integration._TIMING_LOGGERS)
+    assert all(_ours(name) for name in (LIBRARY, COMPONENT, CLIMATE))
     await _close(hass)
 
     assert integration.TIMING_FILE_KEY not in hass.data
-    assert not any(_ours(name) for name in integration._TIMING_LOGGERS)
+    assert not any(_ours(name) for name in (LIBRARY, COMPONENT, CLIMATE))
     assert timing.listener._thread is None
     assert timing.handler.stream is None
     # A record after close goes nowhere near the file.
@@ -241,7 +296,7 @@ async def test_starting_twice_attaches_once(hass: HomeAssistant, timing_dir) -> 
     first = await _start(hass)
     second = await _start(hass)
     assert second is first
-    for name in integration._TIMING_LOGGERS:
+    for name in (LIBRARY, COMPONENT, CLIMATE):
         assert _ours(name) == [first.queue_handler]
     logging.getLogger(LIBRARY).debug(REQUEST)
     await _close(hass)
@@ -299,7 +354,7 @@ def _warnings(caplog) -> int:
     return sum(
         1
         for r in caplog.records
-        if r.name == integration._LOGGER.name
+        if r.name == "homeassistant.components.honeywell"
         and "Couldn't write the Honeywell timing file" in r.getMessage()
     )
 
@@ -338,7 +393,7 @@ async def test_a_failing_write_warns_once_until_a_write_succeeds(
     assert "lost" not in text
     # The warning never carries the record it couldn't write.
     for record in caplog.records:
-        if record.name == integration._LOGGER.name:
+        if record.name == "homeassistant.components.honeywell":
             assert "lost one" not in record.getMessage()
             assert "lost four" not in record.getMessage()
 
@@ -380,7 +435,7 @@ async def test_a_file_that_cant_be_opened_is_skipped(
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert integration.TIMING_FILE_KEY not in hass.data
-    assert not any(_ours(name) for name in integration._TIMING_LOGGERS)
+    assert not any(_ours(name) for name in (LIBRARY, COMPONENT, CLIMATE))
     opened = [
         r
         for r in caplog.records

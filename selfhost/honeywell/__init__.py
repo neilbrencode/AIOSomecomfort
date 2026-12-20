@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import logging
 import logging.handlers
+import os
 from queue import SimpleQueue
 
 from aiohttp.client_exceptions import ClientConnectionError, ClientError
@@ -293,6 +294,14 @@ class _TimingFileHandler(logging.handlers.RotatingFileHandler):
         )
         self._failed = False
         self._warned = False
+        # A crash mid-write can leave a last line with no newline; start on a
+        # line of our own so the start marker isn't glued onto it.
+        if self.stream.tell() > 0:
+            with open(self.baseFilename, "rb") as previous:
+                previous.seek(-1, os.SEEK_END)
+                if previous.read(1) != b"\n":
+                    self.stream.write("\n")
+                    self.stream.flush()
 
     def emit(self, record: logging.LogRecord) -> None:
         self._failed = False
