@@ -4,6 +4,7 @@ import contextlib
 import datetime as dt
 import io
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -371,12 +372,136 @@ class TestVerdict(unittest.TestCase):
 
     def test_no_timing_lines_is_an_error(self):
         """A file with no line the parser recognises fails; it's no measurement."""
-        with tempfile.TemporaryDirectory() as folder:
-            path = pathlib.Path(folder, "log.txt")
-            path.write_text("2026-12-19T16:26:47 not a Home Assistant line\n")
-            with contextlib.redirect_stderr(io.StringIO()) as err:
-                self.assertEqual(analyze_timing.main(["analyze", str(path)]), 1)
-        self.assertIn("no timing lines parsed", err.getvalue())
+        code, _, err = _run_main(["2026-12-19T16:26:47 not a Home Assistant line"])
+        self.assertEqual(code, 1)
+        self.assertIn("no request lines parsed", err)
+
+
+class TestCommandLine(unittest.TestCase):
+    """Several files, the input check, and the old calling form."""
+
+    def test_files_in_any_order_with_an_overlap_count_once(self):
+        lines = [line for i in range(20) for line in _poll(100 + 90 * i, 40.0)]
+        whole = _run_main(lines)
+        # Rotated copies, newest first, overlapping by four lines.
+        split = _run_main(lines[16:], lines[:20])
+        self.assertEqual(whole[0], 0)
+        self.assertEqual(split[1], whole[1])
+        self.assertIn("denominator (30.1 s or more, timeouts included): 20", whole[1])
+
+    def test_runs_come_out_in_order_from_files_given_newest_first(self):
+        lines = []
+        for run, start in enumerate((0, 1000, 2000, 3000)):
+            lines.append(_update(start, "timing file: started"))
+            lines += [
+                line for i in range(3) for line in _poll(start + 100 + 90 * i, 0.5)
+            ]
+            lines.append(_update(start + 500, "timing file: stopped"))
+        whole = _run_main(lines)
+        # One file per run, as rotated copies would be, newest first.
+        split = _run_main(lines[24:], lines[16:24], lines[8:16], lines[:8])
+        runs = [line for line in whole[1].splitlines() if line.startswith("runs")]
+        self.assertEqual(whole[0], 0)
+        starts = re.findall(r"'started': datetime\.datetime\(([^)]*)\)", runs[0])
+        self.assertEqual(
+            starts,
+            [
+                "2026, 12, 19, 8, 0",
+                "2026, 12, 19, 8, 16, 40",
+                "2026, 12, 19, 8, 33, 20",
+                "2026, 12, 19, 8, 50",
+            ],
+        )
+        self.assertEqual(
+            [line for line in split[1].splitlines() if line.startswith("runs")], runs
+        )
+
+    def test_request_only_update_only_and_marker_only_inputs_fail(self):
+        polls = [line for i in range(5) for line in _poll(100 + 90 * i, 0.5)]
+        requests = [line for line in polls if "somecomfort.timing" in line]
+        updates = [line for line in polls if "honeywell.timing" in line]
+        markers = [
+            _update(0, "timing file: started"),
+            _update(999, "timing file: stopped"),
+        ]
+        for lines, missing in (
+            (requests + markers, "climate update"),
+            (updates + markers, "request"),
+            (markers, "request"),
+        ):
+            code, _, err = _run_main(lines)
+            self.assertEqual(code, 1, missing)
+            self.assertIn(f"no {missing} lines parsed", err)
+
+    def test_the_old_history_argument_is_refused(self):
+        lines = [line for i in range(5) for line in _poll(100 + 90 * i, 0.5)]
+        history = ['[{"state": "heat", "last_changed": "2026-12-19T08:00:00"}]']
+        code, _, err = _run_main(lines, history)
+        self.assertEqual(code, 1)
+        self.assertIn("pass it with --history", err)
+
+    def test_a_log_with_unrelated_json_lines_is_still_a_log(self):
+        lines = ['{"not": "history"}', "[1, 2"]
+        lines += [line for i in range(5) for line in _poll(100 + 90 * i, 0.5)]
+        code, out, _ = _run_main(lines)
+        self.assertEqual(code, 0)
+        self.assertIn("polling requests: 5", out)
+
+
+class TestRuns(unittest.TestCase):
+    """Timing file markers show runs; the fixed rules still judge the gaps."""
+
+    def setUp(self):
+        lines = [_update(0, "timing file: started")]
+        lines += [line for i in range(5) for line in _poll(100 + 90 * i, 40.0)]
+        lines += [_update(600, "timing file: stopped")]
+        # Home Assistant restarts; the first live update is 380 s after the
+        # previous one.
+        lines += [_update(700, "timing file: started")]
+        lines += [line for i in range(5) for line in _poll(840 + 90 * i, 0.5)]
+        # A second, unmarked gap of 400 s: no restart inside it.
+        lines += [line for line in _poll(1600, 0.5)]
+        history = [{"state": "heat", "last_changed": _at(0)}]
+        self.summary = analyze_timing.summarize(analyze_timing.parse(lines, history))
+
+    def test_runs_are_listed(self):
+        runs = self.summary["runs (from timing file markers)"]
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(runs[0]["stopped"], T0 + dt.timedelta(seconds=600))
+        self.assertEqual(runs[0]["requests over 30 s"], 5)
+        self.assertEqual(runs[1]["stopped"], "no stop marker")
+        self.assertEqual(runs[1]["live updates"], 6)
+        self.assertAlmostEqual(runs[1]["first live after start (s)"], 140.0, delta=0.11)
+
+    def test_gaps_are_listed_with_whether_they_span_a_restart(self):
+        listed = self.summary["gaps over 6 minutes, listed"]
+        self.assertEqual([spans for _, _, spans in listed], [True, False])
+
+    def test_the_fixed_gap_rule_still_counts_a_restart_gap(self):
+        """The rule isn't changed: a restart gap fails it; the reader decides."""
+        self.assertEqual(self.summary["gaps over 6 minutes"], 2)
+        self.assertEqual(self.summary["checks"]["gaps between usable replies"], "fail")
+
+    def test_markers_widen_the_collected_interval(self):
+        first, last = self.summary["collected"]
+        self.assertEqual(first, T0)
+        self.assertEqual(last, T0 + dt.timedelta(seconds=1600.05))
+
+
+def _run_main(*files, history=None):
+    """Run the command line on files of lines; return (code, stdout, stderr)."""
+    with tempfile.TemporaryDirectory() as folder:
+        paths = []
+        for i, lines in enumerate(files):
+            path = pathlib.Path(folder, f"log{i}.txt")
+            path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+            paths.append(str(path))
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as out,
+            contextlib.redirect_stderr(io.StringIO()) as err,
+        ):
+            code = analyze_timing.main(["analyze_timing.py", *paths])
+    return code, out.getvalue(), err.getvalue()
 
 
 def _with_offset(line: str) -> str:

@@ -2,15 +2,23 @@
 
 import asyncio
 from dataclasses import dataclass
+import datetime as dt
 import hashlib
 import logging
+import logging.handlers
+from queue import SimpleQueue
 
 from aiohttp.client_exceptions import ClientConnectionError, ClientError
 import aiosomecomfort
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_PASSWORD, CONF_USERNAME, Platform
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import (
+    CONF_PASSWORD,
+    CONF_USERNAME,
+    EVENT_HOMEASSISTANT_CLOSE,
+    Platform,
+)
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryError,
@@ -20,6 +28,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util.logging import LOG_FORMAT, HomeAssistantLogFormatter
 
 from .const import (
     CONF_COOL_AWAY_TEMPERATURE,
@@ -50,6 +59,22 @@ SLOW_PORTAL_RETRIES = 2
 PLATFORMS = [Platform.CLIMATE, Platform.HUMIDIFIER, Platform.SENSOR, Platform.SWITCH]
 
 MIGRATE_OPTIONS_KEYS = {CONF_COOL_AWAY_TEMPERATURE, CONF_HEAT_AWAY_TEMPERATURE}
+
+# Self-hosted change (AIOSomecomfort fork issue #5, build D.1): keep the
+# timing lines in their own file, which a restart appends to, because Home
+# Assistant's log keeps only one earlier run. Only the two timing loggers and
+# this platform's late-update warning are written; never the library's debug
+# loggers, whose lines can carry the auth cookie and response bodies.
+TIMING_FILE = "honeywell-timing.log"
+TIMING_FILE_MAX_BYTES = 2_000_000
+TIMING_FILE_BACKUPS = 5
+TIMING_FILE_KEY = f"{DOMAIN}_timing_file"
+_COMPONENT_TIMING = f"{__package__}.timing"
+_LIBRARY_TIMING = "somecomfort.timing"
+_CLIMATE = "homeassistant.components.climate"
+_TIMING_LOGGERS = (_LIBRARY_TIMING, _COMPONENT_TIMING, _CLIMATE)
+# helpers/entity_platform.py, Home Assistant 2026.12.2.
+_LATE_FORMAT = "Updating %s %s took longer than the scheduled update interval %s"
 
 type HoneywellConfigEntry = ConfigEntry[HoneywellData]
 
@@ -233,9 +258,126 @@ async def _async_check_locations(
     hass.config_entries.async_schedule_reload(entry_id)
 
 
+def _timing_record(record: logging.LogRecord) -> bool:
+    """Whether a record belongs in the timing file.
+
+    Exactly the two timing loggers (a handler also sees descendants'
+    records), and the climate component's late-update warning for this
+    platform only. Nothing with an exception or a stack attached.
+    """
+    if record.exc_info or record.exc_text or record.stack_info:
+        return False
+    if record.name in (_LIBRARY_TIMING, _COMPONENT_TIMING):
+        return True
+    args = record.args
+    return (
+        record.name == _CLIMATE
+        and record.msg == _LATE_FORMAT
+        and isinstance(args, tuple)
+        and len(args) == 3
+        and args[0] == DOMAIN
+        and args[1] == "climate"
+        and isinstance(args[2], dt.timedelta)
+    )
+
+
+class _TimingFileHandler(logging.handlers.RotatingFileHandler):
+    """The timing file. A failed write warns once, until a write succeeds."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(
+            path,
+            maxBytes=TIMING_FILE_MAX_BYTES,
+            backupCount=TIMING_FILE_BACKUPS,
+            encoding="utf-8",
+        )
+        self._failed = False
+        self._warned = False
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self._failed = False
+        super().emit(record)  # a failure calls handleError
+        if not self._failed:
+            self._warned = False
+
+    def handleError(self, record: logging.LogRecord) -> None:
+        self._failed = True
+        if not self._warned:
+            self._warned = True
+            # Never the record itself: it is the line that couldn't be kept.
+            _LOGGER.warning(
+                "Couldn't write the Honeywell timing file %s; timing lines are"
+                " lost until a write succeeds",
+                self.baseFilename,
+            )
+
+
+@dataclass
+class _TimingFile:
+    handler: _TimingFileHandler
+    queue_handler: logging.handlers.QueueHandler
+    listener: logging.handlers.QueueListener
+
+
+def _marker(text: str) -> logging.LogRecord:
+    return logging.LogRecord(
+        _COMPONENT_TIMING, logging.DEBUG, __file__, 0, text, None, None
+    )
+
+
+async def _async_start_timing_file(hass: HomeAssistant) -> None:
+    """Start writing the timing file, once per Home Assistant run.
+
+    Writes go through a queue to a listener thread, as Home Assistant's own
+    log does, so the event loop never writes to the file. Opening it blocks,
+    so it opens in the executor. A file that can't be opened is warned about
+    and skipped: setup never fails because of it.
+    """
+    if TIMING_FILE_KEY in hass.data:
+        return
+    path = hass.config.path(TIMING_FILE)
+    try:
+        handler = await hass.async_add_executor_job(_TimingFileHandler, path)
+    except OSError as ex:
+        _LOGGER.warning("Couldn't open the Honeywell timing file %s: %s", path, ex)
+        return
+    handler.setFormatter(HomeAssistantLogFormatter(LOG_FORMAT))
+    queue: SimpleQueue[logging.LogRecord] = SimpleQueue()
+    queue_handler = logging.handlers.QueueHandler(queue)
+    queue_handler.addFilter(_timing_record)
+    listener = logging.handlers.QueueListener(queue, handler)
+    listener.start()
+    hass.data[TIMING_FILE_KEY] = _TimingFile(handler, queue_handler, listener)
+    queue_handler.handle(_marker("timing file: started"))
+    for name in _TIMING_LOGGERS:
+        logging.getLogger(name).addHandler(queue_handler)
+
+    async def _async_close(event: Event) -> None:
+        await _async_stop_timing_file(hass)
+
+    hass.bus.async_listen_once(EVENT_HOMEASSISTANT_CLOSE, _async_close)
+
+
+async def _async_stop_timing_file(hass: HomeAssistant) -> None:
+    """Detach, write the stop marker last, drain the queue, close the file."""
+    timing: _TimingFile | None = hass.data.pop(TIMING_FILE_KEY, None)
+    if timing is None:
+        return
+    for name in _TIMING_LOGGERS:
+        logging.getLogger(name).removeHandler(timing.queue_handler)
+    timing.queue_handler.handle(_marker("timing file: stopped"))
+    await hass.async_add_executor_job(_stop_listener, timing)
+
+
+def _stop_listener(timing: _TimingFile) -> None:
+    timing.listener.stop()  # writes every queued record first
+    timing.handler.close()
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up the Honeywell integration."""
     async_setup_services(hass)
+    await _async_start_timing_file(hass)
     return True
 
 

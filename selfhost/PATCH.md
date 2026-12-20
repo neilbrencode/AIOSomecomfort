@@ -4,7 +4,7 @@
 copied from the `ghcr.io/home-assistant/home-assistant:2026.12.2` image (commit
 6e4fc81 has it unchanged), with these changes:
 
-- `manifest.json` adds `version` (`0.0.39+buildd`) and requires
+- `manifest.json` adds `version` (`0.0.39+buildd.1`) and requires
   `AIOSomecomfort==0.0.39+buildc`, the library build this branch carries.
 - `__init__.py` starts setup from the saved location list (fork issue #4).
 - **Build D** (fork issue #5), a measurement build:
@@ -14,6 +14,22 @@ copied from the `ghcr.io/home-assistant/home-assistant:2026.12.2` image (commit
     per update on `custom_components.honeywell.timing`, for example
     `climate update: live, relogin no, 42.3 s`. The line has no IDs, names or
     messages.
+- **Build D.1** (fork issue #5): build D, plus `__init__.py` keeps the timing
+  lines in their own file, because Home Assistant's log keeps only one earlier
+  run and restarts were losing the measurement.
+  - The file is `/config/honeywell-timing.log`, rotated at 2 MB with 5 copies
+    (`.log.1` newest). A restart appends to it.
+  - It gets only `somecomfort.timing`, `custom_components.honeywell.timing`,
+    and Home Assistant's late-update warning for the honeywell climate
+    platform. Never the library's other loggers, whose debug lines can carry
+    the auth cookie and response bodies, and nothing with an exception or a
+    stack attached.
+  - Each Home Assistant start writes `timing file: started`, and each clean
+    stop `timing file: stopped`.
+  - Writes happen on a listener thread, never in the event loop. If the file
+    can't be opened, Home Assistant's log gets one warning and setup carries
+    on without it. If a write fails later, it gets one warning until a write
+    succeeds again.
 
 It is for self-hosting only and is never proposed upstream from this
 repository. An upstream integration change would be its own
@@ -32,11 +48,12 @@ The two runners run in a throwaway 2026.12.2 container and share
 
 The scripts:
 
-- `run-ha-tests.sh` runs core's honeywell tests plus `tests/ha_location_cache.py`
-  and `tests/ha_build_d.py`. Every file in `overlay.txt` is copied over the
+- `run-ha-tests.sh` runs core's honeywell tests plus `tests/ha_location_cache.py`,
+  `tests/ha_build_d.py` and `tests/ha_timing_file.py`. Every file in `overlay.txt` is copied over the
   built-in one, and the precondition test checks each of them by hash.
 - `run-ha-smoke.sh` cold-starts this folder as a custom integration, with the
-  real library against a fake portal. It copies nothing over the built-in
+  real library against a fake portal, including one climate update read back
+  from the timing file. It copies nothing over the built-in
   integration, and `check-pristine.sh` refuses to run unless every file in
   `overlay.txt` matches `pristine.sha256`.
 - `test-check-pristine.sh DIR` runs contaminated fixtures for that check, given
@@ -45,19 +62,35 @@ The scripts:
 
 `analysis/analyze_timing.py` applies the measurement rules from fork issue #5's
 plan to the collected lines. `analysis/test_analyze_timing.py` tests it against
-a synthetic log with known answers.
+a synthetic log with known answers. Run it on every timing file, in any order:
+
+```sh
+python analyze_timing.py --history states.json honeywell-timing.log*
+```
+
+It lists each Home Assistant run and each gap over 6 minutes, saying whether
+a restart lies inside it. The verdict's rules aren't changed by the runs: a
+restart gap over 6 minutes still fails the gap check, so read the list and
+check each run's start marker against Home Assistant's logbook.
 
 ## Install, measure and roll back
 
-Install as for build C (homeassistant-config issue #37): copy `honeywell/` to
+Install as for build C: copy `honeywell/` to
 `/config/custom_components/honeywell` and restart. The wheel stays
-`0.0.39+buildc`. Then add exactly one line under `logger: logs:`:
+`0.0.39+buildc`. Before the first D.1 start, check `/config` has no
+`honeywell-timing.log*`. A new measurement starts with no file, so move any
+old one aside first. Then make sure this line is under `logger: logs:`:
 
 ```yaml
 custom_components.honeywell.timing: debug
 ```
 
 `somecomfort.timing: debug` stays. The parents stay at `default: warning`.
+
+To roll back to build D, restore the override from the backup taken before
+deploying (its manifest says `0.0.39+buildd`, and its files match
+`selfhost/honeywell` at 3dfd4d4), then restart. The timing files stay in
+`/config` until deleted; move them aside before any later D.1 measurement.
 
 To roll back to build C:
 

@@ -7,7 +7,19 @@ Input: Home Assistant log lines (only these are used):
 - the late-update warning, "Updating honeywell climate took longer than the
   scheduled update interval".
 
-Optionally, a JSON file of recorded states for ``climate.downstairs_2``: a
+Usage: ``analyze_timing.py [--history states.json] LOG [LOG ...]``. LOG is
+Home Assistant's log or build D.1's timing file (``honeywell-timing.log``
+and its rotated copies), in any order: lines from all files are merged in
+time order and exact duplicates kept once. The run fails (exit 1) unless
+both request lines and climate update lines parse.
+
+Build D.1's file also has ``timing file: started`` and ``timing file:
+stopped`` markers at each Home Assistant start and stop. They are used only
+to list runs and to flag a gap that spans a restart, for the reader: the
+checks still use the rules below, so a restart gap over 6 minutes fails the
+gap check, and the reader decides whether it counts.
+
+Optionally (``--history``), a JSON file of recorded states for ``climate.downstairs_2``: a
 list of ``{"state": ..., "last_changed": ISO time}``, from the REST history
 API, states and times only.
 
@@ -55,6 +67,7 @@ Known limits; read the numbers, don't only trust the verdict:
 
 from __future__ import annotations
 
+import argparse
 import bisect
 import datetime as dt
 import itertools
@@ -78,6 +91,8 @@ STAGE = re.compile(
     r"^(login|discover|discover \(saved list\)|check locations): (\w+),.* (\d+\.\d) s$"
 )
 UPDATE = re.compile(r"^climate update: (.+), relogin (yes|no), (\d+\.\d) s$")
+# Written by build D.1's timing file when Home Assistant starts and stops.
+MARKER = re.compile(r"^timing file: (started|stopped)$")
 LATE = "Updating honeywell climate took longer than the scheduled update interval"
 DEVICES = re.compile(
     r"^discover(?: \(saved list\))?: \w+, \d+ locations, (\d+) devices,"
@@ -127,6 +142,7 @@ class Report:
     first_line: dt.datetime | None = None
     last_line: dt.datetime | None = None
     max_devices: int = 0
+    markers: list[tuple[dt.datetime, str]] = field(default_factory=list)
 
 
 def parse(lines, history=None) -> Report:
@@ -136,16 +152,20 @@ def parse(lines, history=None) -> Report:
         if not m:
             continue
         when, logger, message = _time(m.group(1)), m.group(2), m.group(3)
-        timing = logger == "somecomfort.timing" or logger.endswith("honeywell.timing")
-        if timing and (report.first_line is None or when < report.first_line):
-            report.first_line = when
-        if timing and (report.last_line is None or when > report.last_line):
-            report.last_line = when
+
+        def seen(when=when):
+            """A timing line that parsed: it widens the collected interval."""
+            if report.first_line is None or when < report.first_line:
+                report.first_line = when
+            if report.last_line is None or when > report.last_line:
+                report.last_line = when
+
         if LATE in message:
             report.late += 1
         elif logger == "somecomfort.timing":
             r = REQUEST.search(message)
             if r:
+                seen()
                 if r.group(1):
                     report.requests.append(Request(when, float(r.group(2)), r.group(1)))
                 elif r.group(3):
@@ -157,13 +177,19 @@ def parse(lines, history=None) -> Report:
                 continue
             s = STAGE.match(message)
             if s:
+                seen()
                 report.stages.append((when, s.group(1), s.group(2), float(s.group(3))))
             d = DEVICES.match(message)
             if d:
                 report.max_devices = max(report.max_devices, int(d.group(1)))
         elif logger.endswith("honeywell.timing"):
             u = UPDATE.match(message)
+            k = MARKER.match(message)
+            if k:
+                seen()
+                report.markers.append((when, k.group(1)))
             if u:
+                seen()
                 report.updates.append(
                     Update(when, float(u.group(3)), u.group(1), u.group(2) == "yes")
                 )
@@ -280,6 +306,14 @@ def summarize(report: Report) -> dict:
         "stages": [
             (name, outcome, seconds) for _, name, outcome, seconds in report.stages
         ],
+        "collected": (report.first_line, report.last_line),
+        # For reading, not judged: the checks below use the fixed rules.
+        "gaps over 6 minutes, listed": [
+            (a, round((b - a).total_seconds(), 1), _spans_restart(report, a, b))
+            for a, b in itertools.pairwise(live_times)
+            if (b - a).total_seconds() > MAX_GAP
+        ],
+        "runs (from timing file markers)": _runs(report, live_times, denominator),
     }
     # Each threshold is a check: pass, fail, or unknown when its evidence is
     # missing. Any unknown makes the verdict incomplete, never a pass or fail.
@@ -341,17 +375,94 @@ def summarize(report: Report) -> dict:
     return summary
 
 
+def _spans_restart(report: Report, start: dt.datetime, end: dt.datetime) -> bool:
+    """Whether a Home Assistant start (a timing file marker) lies in a gap."""
+    return any(
+        start < when < end and kind == "started" for when, kind in report.markers
+    )
+
+
+def _runs(report: Report, live_times: list, denominator: list) -> list[dict]:
+    """One entry per Home Assistant run the timing file marked, for reading.
+
+    Not judged: a run's figures only show where a gap, a missing stop marker
+    or a run with no updates is, for the reader to look at.
+    """
+    starts = [when for when, kind in report.markers if kind == "started"]
+    runs = []
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else dt.datetime.max
+        stops = [w for w, k in report.markers if k == "stopped" and start < w < end]
+        live = [t for t in live_times if start <= t < end]
+        runs.append(
+            {
+                "started": start,
+                "stopped": stops[0] if stops else "no stop marker",
+                "updates": sum(1 for u in report.updates if start <= u.end < end),
+                "live updates": len(live),
+                "requests over 30 s": sum(
+                    1 for r in denominator if start <= r.end < end
+                ),
+                "first live after start (s)": (
+                    round((live[0] - start).total_seconds(), 1) if live else None
+                ),
+            }
+        )
+    return runs
+
+
+def read_lines(paths: list[str]) -> list[str]:
+    """Home Assistant log lines from every file, merged in time order.
+
+    Exact duplicate lines (an overlapping copy) are kept once; lines that
+    aren't Home Assistant log lines are dropped.
+    """
+    seen = set()
+    for path in paths:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                line = raw.rstrip("\n")
+                if LINE.match(line):
+                    seen.add(line)
+    return sorted(seen, key=lambda line: _time(LINE.match(line).group(1)))
+
+
+def _is_history(path: str) -> bool:
+    """A history export passed as a log, as the old command line did."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    try:
+        return isinstance(json.loads(text), list)
+    except ValueError:
+        return False
+
+
 def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="analyze_timing.py",
+        description="Analyse build D's timing lines (fork issue #5).",
+    )
+    parser.add_argument("--history", help="recorded states, a JSON list")
+    parser.add_argument("logs", nargs="+", metavar="LOG", help="log files, any order")
+    args = parser.parse_args(argv[1:])
+    for path in args.logs:
+        if _is_history(path):
+            print(
+                f"error: {path} is a history export; pass it with --history",
+                file=sys.stderr,
+            )
+            return 1
     history = None
-    if len(argv) > 2:
-        with open(argv[2], encoding="utf-8") as f:
+    if args.history:
+        with open(args.history, encoding="utf-8") as f:
             history = json.load(f)
-    with open(argv[1], encoding="utf-8", errors="replace") as f:
-        report = parse(f, history)
-    if report.first_line is None:
-        # No timing line parsed: a wrong file or an unrecognised line format,
-        # never an empty measurement.
-        print(f"error: no timing lines parsed from {argv[1]}", file=sys.stderr)
+    report = parse(read_lines(args.logs), history)
+    if not report.requests or not report.updates:
+        # Both streams are needed: requests alone make every poll look
+        # non-live, and updates alone leave no denominator. A wrong file, an
+        # unrecognised line format or a logger left off is never a result.
+        missing = "request" if not report.requests else "climate update"
+        print(f"error: no {missing} lines parsed from {args.logs}", file=sys.stderr)
         return 1
     for key, value in summarize(report).items():
         print(f"{key}: {value}")
