@@ -25,11 +25,13 @@ copied from the `ghcr.io/home-assistant/home-assistant:2026.12.2` image (commit
     the auth cookie and response bodies, and nothing with an exception or a
     stack attached.
   - Each Home Assistant start writes `timing file: started`, and each clean
-    stop `timing file: stopped`.
+    stop `timing file: stopped`. A crash can leave a last line with no
+    newline; the next start adds one, so its marker is on its own line.
   - Writes happen on a listener thread, never in the event loop. If the file
     can't be opened, Home Assistant's log gets one warning and setup carries
     on without it. If a write fails later, it gets one warning until a write
-    succeeds again.
+    succeeds again. A file that can't be closed at shutdown gets a warning,
+    and the shutdown carries on.
 
 It is for self-hosting only and is never proposed upstream from this
 repository. An upstream integration change would be its own
