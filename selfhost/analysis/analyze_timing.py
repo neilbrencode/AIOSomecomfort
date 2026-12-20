@@ -102,13 +102,22 @@ MAX_GAP = 360.0
 
 
 def _time(text: str) -> dt.datetime:
-    """A naive local time. Times that carry a zone (REST history times, and
-    log lines from Home Assistant 2026.12) are converted to this machine's
-    local time, which must be the Home Assistant instance's zone."""
+    """A zone-aware time, so elapsed times are right across a clock change.
+
+    Times that carry a zone (REST history times, and log lines from Home
+    Assistant 2026.12) keep it. Times without one (older log lines) are taken
+    as this machine's local time, which must be the Home Assistant instance's
+    zone.
+    """
     when = dt.datetime.fromisoformat(text)
-    if when.tzinfo is not None:
-        when = when.astimezone().replace(tzinfo=None)
-    return when
+    return when if when.tzinfo is not None else when.astimezone()
+
+
+def _show(when: dt.datetime | None) -> str | None:
+    """A time for the printed summary, in this machine's local time."""
+    if when is None:
+        return None
+    return when.astimezone().isoformat(sep=" ", timespec="milliseconds")
 
 
 @dataclass
@@ -306,10 +315,10 @@ def summarize(report: Report) -> dict:
         "stages": [
             (name, outcome, seconds) for _, name, outcome, seconds in report.stages
         ],
-        "collected": (report.first_line, report.last_line),
+        "collected": (_show(report.first_line), _show(report.last_line)),
         # For reading, not judged: the checks below use the fixed rules.
         "gaps over 6 minutes, listed": [
-            (a, round((b - a).total_seconds(), 1), _spans_restart(report, a, b))
+            (_show(a), round((b - a).total_seconds(), 1), _spans_restart(report, a, b))
             for a, b in itertools.pairwise(live_times)
             if (b - a).total_seconds() > MAX_GAP
         ],
@@ -391,13 +400,17 @@ def _runs(report: Report, live_times: list, denominator: list) -> list[dict]:
     starts = [when for when, kind in report.markers if kind == "started"]
     runs = []
     for i, start in enumerate(starts):
-        end = starts[i + 1] if i + 1 < len(starts) else dt.datetime.max
+        end = (
+            starts[i + 1]
+            if i + 1 < len(starts)
+            else dt.datetime.max.replace(tzinfo=dt.UTC)
+        )
         stops = [w for w, k in report.markers if k == "stopped" and start < w < end]
         live = [t for t in live_times if start <= t < end]
         runs.append(
             {
-                "started": start,
-                "stopped": stops[0] if stops else "no stop marker",
+                "started": _show(start),
+                "stopped": _show(stops[0]) if stops else "no stop marker",
                 "updates": sum(1 for u in report.updates if start <= u.end < end),
                 "live updates": len(live),
                 "requests over 30 s": sum(
@@ -430,7 +443,12 @@ def read_lines(paths: list[str]) -> list[str]:
 def _is_history(path: str) -> bool:
     """A history export passed as a log, as the old command line did."""
     with open(path, encoding="utf-8", errors="replace") as f:
-        text = f.read()
+        first = f.read(1)
+        while first.isspace():
+            first = f.read(1)
+        if first != "[":  # a log line starts with its date
+            return False
+        text = first + f.read()
     try:
         return isinstance(json.loads(text), list)
     except ValueError:

@@ -3,6 +3,7 @@
 import contextlib
 import datetime as dt
 import io
+import json
 import pathlib
 import re
 import sys
@@ -402,16 +403,8 @@ class TestCommandLine(unittest.TestCase):
         split = _run_main(lines[24:], lines[16:24], lines[8:16], lines[:8])
         runs = [line for line in whole[1].splitlines() if line.startswith("runs")]
         self.assertEqual(whole[0], 0)
-        starts = re.findall(r"'started': datetime\.datetime\(([^)]*)\)", runs[0])
-        self.assertEqual(
-            starts,
-            [
-                "2026, 12, 19, 8, 0",
-                "2026, 12, 19, 8, 16, 40",
-                "2026, 12, 19, 8, 33, 20",
-                "2026, 12, 19, 8, 50",
-            ],
-        )
+        starts = re.findall(r"'started': '([^']*)'", runs[0])
+        self.assertEqual(starts, [_shown(0), _shown(1000), _shown(2000), _shown(3000)])
         self.assertEqual(
             [line for line in split[1].splitlines() if line.startswith("runs")], runs
         )
@@ -440,6 +433,41 @@ class TestCommandLine(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("pass it with --history", err)
 
+    def test_history_from_the_command_line_is_used(self):
+        lines = [line for i in range(5) for line in _poll(100 + 90 * i, 0.5)]
+        without = _run_main(lines)
+        with_history = _run_main(
+            lines, history=[{"state": "heat", "last_changed": _at(0)}]
+        )
+        self.assertIn(
+            "'availability': 'unknown: no availability history given'", without[1]
+        )
+        self.assertEqual(with_history[0], 0)
+        self.assertIn("'availability': 'pass'", with_history[1])
+
+    def test_a_gap_across_a_clock_change_is_its_real_length(self):
+        """Spring forward: 01:59:30-08:00 to 03:01:00-07:00 is 90 s, not an hour."""
+        lines = []
+        for stamp in (
+            "2026-03-08 01:58:00.000-08:00",
+            "2026-03-08 01:59:30.000-08:00",
+            "2026-03-08 03:01:00.000-07:00",
+            "2026-03-08 03:02:30.000-07:00",
+        ):
+            request = (
+                f"{stamp} DEBUG (MainThread) [somecomfort.timing] {REQ}"
+                " -> 200 application/json, 0.5 s"
+            )
+            update = (
+                f"{stamp} DEBUG (MainThread) [custom_components.honeywell.timing]"
+                " climate update: live, relogin no, 0.5 s"
+            )
+            lines += [request, update]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines))
+        self.assertEqual(summary["longest gap between usable replies (s)"], 90.0)
+        self.assertEqual(summary["gaps over 6 minutes"], 0)
+        self.assertEqual(summary["updates without a single matched request"], 0)
+
     def test_a_log_with_unrelated_json_lines_is_still_a_log(self):
         lines = ['{"not": "history"}', "[1, 2"]
         lines += [line for i in range(5) for line in _poll(100 + 90 * i, 0.5)]
@@ -467,7 +495,7 @@ class TestRuns(unittest.TestCase):
     def test_runs_are_listed(self):
         runs = self.summary["runs (from timing file markers)"]
         self.assertEqual(len(runs), 2)
-        self.assertEqual(runs[0]["stopped"], T0 + dt.timedelta(seconds=600))
+        self.assertEqual(runs[0]["stopped"], _shown(600))
         self.assertEqual(runs[0]["requests over 30 s"], 5)
         self.assertEqual(runs[1]["stopped"], "no stop marker")
         self.assertEqual(runs[1]["live updates"], 6)
@@ -484,14 +512,23 @@ class TestRuns(unittest.TestCase):
 
     def test_markers_widen_the_collected_interval(self):
         first, last = self.summary["collected"]
-        self.assertEqual(first, T0)
-        self.assertEqual(last, T0 + dt.timedelta(seconds=1600.05))
+        self.assertEqual(first, _shown(0))
+        self.assertEqual(last, _shown(1600.05))
+
+
+def _shown(seconds: float) -> str:
+    """How the summary prints the time `seconds` after T0."""
+    return analyze_timing._show((T0 + dt.timedelta(seconds=seconds)).astimezone())
 
 
 def _run_main(*files, history=None):
     """Run the command line on files of lines; return (code, stdout, stderr)."""
     with tempfile.TemporaryDirectory() as folder:
         paths = []
+        if history is not None:
+            path = pathlib.Path(folder, "history.json")
+            path.write_text(json.dumps(history), encoding="utf-8")
+            paths += ["--history", str(path)]
         for i, lines in enumerate(files):
             path = pathlib.Path(folder, f"log{i}.txt")
             path.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
