@@ -64,7 +64,10 @@ import sys
 from dataclasses import dataclass, field
 
 LINE = re.compile(
-    r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+) \w+ \([^)]*\) \[([^\]]+)\] (.*)$"
+    # Home Assistant 2026.12 writes the zone offset after the time:
+    # "2026-12-19 16:26:47.534-08:00 DEBUG (MainThread) [logger] message".
+    r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+(?:[+-]\d\d:\d\d)?) \w+ \([^)]*\) "
+    r"\[([^\]]+)\] (.*)$"
 )
 REQUEST = re.compile(
     r"GET /portal/Device/CheckDataSession/\{id\} -> "
@@ -84,9 +87,9 @@ MAX_GAP = 360.0
 
 
 def _time(text: str) -> dt.datetime:
-    """A naive local time. Log lines are naive local times; REST history
-    times carry a zone and are converted to this machine's local time,
-    which must be the Home Assistant instance's zone."""
+    """A naive local time. Times that carry a zone (REST history times, and
+    log lines from Home Assistant 2026.12) are converted to this machine's
+    local time, which must be the Home Assistant instance's zone."""
     when = dt.datetime.fromisoformat(text)
     if when.tzinfo is not None:
         when = when.astimezone().replace(tzinfo=None)
@@ -289,9 +292,14 @@ def summarize(report: Report) -> dict:
         checks["live share"] = checks["usable recovery by 60 s"]
         checks["gaps between usable replies"] = checks["usable recovery by 60 s"]
     else:
-        checks["usable recovery by 60 s"] = (
-            "pass" if n and usable_60 >= 0.9 * n else "fail"
-        )
+        if not n:
+            # Nothing to judge; the 100-request rule makes the verdict
+            # inconclusive.
+            checks["usable recovery by 60 s"] = "n/a: no request took 30.1 s or more"
+        else:
+            checks["usable recovery by 60 s"] = (
+                "pass" if usable_60 >= 0.9 * n else "fail"
+            )
         checks["live share"] = "pass" if live_share >= 0.95 else "fail"
         checks["gaps between usable replies"] = (
             "pass" if summary["gaps over 6 minutes"] == 0 else "fail"
@@ -340,6 +348,11 @@ def main(argv: list[str]) -> int:
             history = json.load(f)
     with open(argv[1], encoding="utf-8", errors="replace") as f:
         report = parse(f, history)
+    if report.first_line is None:
+        # No timing line parsed: a wrong file or an unrecognised line format,
+        # never an empty measurement.
+        print(f"error: no timing lines parsed from {argv[1]}", file=sys.stderr)
+        return 1
     for key, value in summarize(report).items():
         print(f"{key}: {value}")
     return 0

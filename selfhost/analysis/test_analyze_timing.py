@@ -1,8 +1,11 @@
 """Tests for analyze_timing.py against a synthetic log with known answers."""
 
+import contextlib
 import datetime as dt
+import io
 import pathlib
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -331,6 +334,56 @@ class TestVerdict(unittest.TestCase):
         history = [{"state": "heat", "last_changed": _at(0)}]
         summary = analyze_timing.summarize(analyze_timing.parse(lines, history))
         self.assertTrue(summary["verdict"].startswith("not supported"))
+
+    def test_log_times_with_a_zone_offset_work(self):
+        """Home Assistant 2026.12 writes "16:26:47.534-08:00": those lines count."""
+        request = (
+            "2026-12-19 16:31:40.373-08:00 DEBUG (MainThread) [somecomfort.timing]"
+            " GET /portal/Device/CheckDataSession/{id} -> 200 application/json, 0.5 s"
+        )
+        update = (
+            "2026-12-19 16:31:40.374-08:00 DEBUG (MainThread)"
+            " [custom_components.honeywell.timing] climate update: live, relogin no, 0.5 s"
+        )
+        live = (request, update)
+        report = analyze_timing.parse(live)
+        self.assertEqual(len(report.requests), 1)
+        self.assertEqual(len(report.updates), 1)
+        self.assertIs(report.updates[0].request, report.requests[0])
+        # A full window written with offsets reaches the same verdict.
+        lines = [
+            _with_offset(line) for i in range(100) for line in _poll(100 + 90 * i, 40.0)
+        ]
+        history = [{"state": "heat", "last_changed": _at(0)}]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines, history))
+        self.assertEqual(
+            summary["denominator (30.1 s or more, timeouts included)"], 100
+        )
+        self.assertEqual(summary["verdict"], "60/90 works")
+
+    def test_no_slow_requests_is_not_a_recovery_failure(self):
+        """With nothing over 30 s, recovery isn't judged, and the verdict waits."""
+        lines = [line for i in range(10) for line in _poll(100 + 90 * i, 0.5)]
+        history = [{"state": "heat", "last_changed": _at(0)}]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines, history))
+        self.assertTrue(summary["checks"]["usable recovery by 60 s"].startswith("n/a"))
+        self.assertTrue(summary["verdict"].startswith("inconclusive"))
+
+    def test_no_timing_lines_is_an_error(self):
+        """A file with no line the parser recognises fails; it's no measurement."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder, "log.txt")
+            path.write_text("2026-12-19T16:26:47 not a Home Assistant line\n")
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(analyze_timing.main(["analyze", str(path)]), 1)
+        self.assertIn("no timing lines parsed", err.getvalue())
+
+
+def _with_offset(line: str) -> str:
+    """The same line with this machine's zone offset after its time."""
+    stamp = line[:23]
+    aware = dt.datetime.fromisoformat(stamp).astimezone()
+    return aware.isoformat(sep=" ", timespec="milliseconds") + line[23:]
 
 
 if __name__ == "__main__":
