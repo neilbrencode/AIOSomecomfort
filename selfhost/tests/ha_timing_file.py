@@ -334,6 +334,58 @@ async def test_rotation_keeps_every_record_and_the_last_one_once(
     assert text.splitlines()[-1].endswith("timing file: stopped")
 
 
+async def test_rotation_keeps_five_copies_and_drops_the_oldest(
+    hass: HomeAssistant, timing_dir
+) -> None:
+    """Past five rollovers the oldest copy goes; the newest records stay."""
+    with patch.object(integration, "TIMING_FILE_MAX_BYTES", 400):
+        await _start(hass)
+    for i in range(80):
+        logging.getLogger(LIBRARY).debug("record %02d", i)
+    await _close(hass)
+
+    names = sorted(p.name for p in timing_dir.glob(f"{integration.TIMING_FILE}*"))
+    base = integration.TIMING_FILE
+    assert names == sorted([base] + [f"{base}.{n}" for n in range(1, 6)])
+    text = _text(timing_dir)
+    assert "record 00" not in text  # evicted
+    assert "record 79" in text
+    assert text.splitlines()[-1].endswith("timing file: stopped")
+
+
+async def test_a_listener_that_cant_start_is_skipped(
+    hass: HomeAssistant, config_entry, timing_dir, caplog
+) -> None:
+    """No thread to write with: one warning, the file closed, setup goes on."""
+    closed = []
+    real_close = integration._TimingFileHandler.close
+
+    def close(handler):
+        closed.append(handler)
+        real_close(handler)
+
+    with (
+        patch.object(
+            logging.handlers.QueueListener,
+            "start",
+            side_effect=RuntimeError("can't start new thread"),
+        ),
+        patch.object(integration._TimingFileHandler, "close", close),
+    ):
+        config_entry.add_to_hass(hass)
+        await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert integration.TIMING_FILE_KEY not in hass.data
+    assert not any(_ours(name) for name in (LIBRARY, COMPONENT, CLIMATE))
+    assert len(closed) == 1 and closed[0].stream is None
+    assert any(
+        "Couldn't start the Honeywell timing file" in r.getMessage()
+        for r in caplog.records
+    )
+
+
 class _FailingStream:
     """The file's stream, with write failing while `fail` is set."""
 

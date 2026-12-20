@@ -345,8 +345,9 @@ async def _async_start_timing_file(hass: HomeAssistant) -> None:
 
     Writes go through a queue to a listener thread, as Home Assistant's own
     log does, so the event loop never writes to the file. Opening it blocks,
-    so it opens in the executor. A file that can't be opened is warned about
-    and skipped: setup never fails because of it.
+    so it opens in the executor. A file that can't be opened, or a listener
+    thread that can't start, is warned about and skipped: setup never fails
+    because of the timing file.
     """
     if TIMING_FILE_KEY in hass.data:
         return
@@ -361,7 +362,12 @@ async def _async_start_timing_file(hass: HomeAssistant) -> None:
     queue_handler = logging.handlers.QueueHandler(queue)
     queue_handler.addFilter(_timing_record)
     listener = logging.handlers.QueueListener(queue, handler)
-    listener.start()
+    try:
+        listener.start()
+    except RuntimeError as ex:  # e.g. "can't start new thread"
+        _LOGGER.warning("Couldn't start the Honeywell timing file: %s", ex)
+        await hass.async_add_executor_job(_close_quietly, handler)
+        return
     hass.data[TIMING_FILE_KEY] = _TimingFile(handler, queue_handler, listener)
     queue_handler.handle(_marker("timing file: started"))
     for name in _TIMING_LOGGERS:
@@ -386,8 +392,12 @@ async def _async_stop_timing_file(hass: HomeAssistant) -> None:
 
 def _stop_listener(timing: _TimingFile) -> None:
     timing.listener.stop()  # writes every queued record first
+    _close_quietly(timing.handler)
+
+
+def _close_quietly(handler: logging.Handler) -> None:
     try:
-        timing.handler.close()
+        handler.close()
     except OSError as ex:  # a full disk can fail the last flush
         _LOGGER.warning("Couldn't close the Honeywell timing file: %s", ex)
 

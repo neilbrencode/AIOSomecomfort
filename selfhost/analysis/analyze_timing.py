@@ -195,7 +195,8 @@ def parse(lines, history=None) -> Report:
             u = UPDATE.match(message)
             k = MARKER.match(message)
             if k:
-                seen()
+                # Not seen(): markers list runs, and never move the window a
+                # judged rule (availability) is checked against.
                 report.markers.append((when, k.group(1)))
             if u:
                 seen()

@@ -28,8 +28,8 @@ copied from the `ghcr.io/home-assistant/home-assistant:2026.12.2` image (commit
     stop `timing file: stopped`. A crash can leave a last line with no
     newline; the next start adds one, so its marker is on its own line.
   - Writes happen on a listener thread, never in the event loop. If the file
-    can't be opened, Home Assistant's log gets one warning and setup carries
-    on without it. If a write fails later, it gets one warning until a write
+    can't be opened, or its writer thread can't start, Home Assistant's log
+    gets one warning and setup carries on without it. If a write fails later, it gets one warning until a write
     succeeds again. A file that can't be closed at shutdown gets a warning,
     and the shutdown carries on.
 

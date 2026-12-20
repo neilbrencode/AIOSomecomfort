@@ -530,10 +530,18 @@ class TestRuns(unittest.TestCase):
         self.assertEqual(self.summary["gaps over 6 minutes"], 2)
         self.assertEqual(self.summary["checks"]["gaps between usable replies"], "fail")
 
-    def test_markers_widen_the_collected_interval(self):
+    def test_markers_dont_move_the_collected_interval(self):
+        """The window runs from the first measurement, not the start marker."""
         first, last = self.summary["collected"]
-        self.assertEqual(first, _shown(0))
+        self.assertEqual(first, _shown(100))
         self.assertEqual(last, _shown(1600.05))
+
+    def test_a_start_marker_before_the_history_doesnt_hide_availability(self):
+        lines = [_update(0, "timing file: started")]
+        lines += [line for i in range(5) for line in _poll(120 + 90 * i, 0.5)]
+        history = [{"state": "heat", "last_changed": _at(60)}]
+        summary = analyze_timing.summarize(analyze_timing.parse(lines, history))
+        self.assertEqual(summary["checks"]["availability"], "pass")
 
 
 def _live_poll_at(stamp: str) -> list[str]:
