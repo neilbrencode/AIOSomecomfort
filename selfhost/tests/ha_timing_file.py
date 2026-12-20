@@ -346,6 +346,16 @@ class _FailingStream:
             raise OSError(28, "No space left on device")
         return self._stream.write(text)
 
+    def flush(self):
+        if self.fail:
+            raise OSError(28, "No space left on device")
+        return self._stream.flush()
+
+    def close(self):
+        self._stream.close()
+        if self.fail:
+            raise OSError(28, "No space left on device")
+
     def __getattr__(self, name):
         return getattr(self._stream, name)
 
@@ -396,6 +406,29 @@ async def test_a_failing_write_warns_once_until_a_write_succeeds(
         if record.name == "homeassistant.components.honeywell":
             assert "lost one" not in record.getMessage()
             assert "lost four" not in record.getMessage()
+
+
+async def test_a_disk_still_full_at_shutdown_doesnt_break_it(
+    hass: HomeAssistant, timing_dir, caplog
+) -> None:
+    """A close that fails warns, and the shutdown still detaches everything."""
+    timing = await _start(hass)
+    stream = _FailingStream(timing.handler.stream)
+    timing.handler.stream = stream
+    stream.fail = True
+    logging.getLogger(LIBRARY).debug("lost")
+    await _close(hass)
+
+    assert integration.TIMING_FILE_KEY not in hass.data
+    assert not any(_ours(name) for name in (LIBRARY, COMPONENT, CLIMATE))
+    assert timing.listener._thread is None
+    closing = [
+        r
+        for r in caplog.records
+        if "Couldn't close the Honeywell timing file" in r.getMessage()
+    ]
+    assert len(closing) == 1
+    assert closing[0].levelno == logging.WARNING
 
 
 async def test_a_failing_rollover_warns_once_and_recovers(

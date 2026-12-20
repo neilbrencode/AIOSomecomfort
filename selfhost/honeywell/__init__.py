@@ -380,7 +380,10 @@ async def _async_stop_timing_file(hass: HomeAssistant) -> None:
 
 def _stop_listener(timing: _TimingFile) -> None:
     timing.listener.stop()  # writes every queued record first
-    timing.handler.close()
+    try:
+        timing.handler.close()
+    except OSError as ex:  # a full disk can fail the last flush
+        _LOGGER.warning("Couldn't close the Honeywell timing file: %s", ex)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
