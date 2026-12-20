@@ -1,6 +1,7 @@
 """Support for Honeywell (US) Total Connect Comfort climate systems."""
 
 import asyncio
+import contextlib
 from dataclasses import dataclass
 import datetime as dt
 import hashlib
@@ -296,12 +297,17 @@ class _TimingFileHandler(logging.handlers.RotatingFileHandler):
         self._warned = False
         # A crash mid-write can leave a last line with no newline; start on a
         # line of our own so the start marker isn't glued onto it.
-        if self.stream.tell() > 0:
-            with open(self.baseFilename, "rb") as previous:
-                previous.seek(-1, os.SEEK_END)
-                if previous.read(1) != b"\n":
-                    self.stream.write("\n")
-                    self.stream.flush()
+        try:
+            if self.stream.tell() > 0:
+                with open(self.baseFilename, "rb") as previous:
+                    previous.seek(-1, os.SEEK_END)
+                    if previous.read(1) != b"\n":
+                        self.stream.write("\n")
+                        self.stream.flush()
+        except OSError:
+            with contextlib.suppress(OSError):  # its flush can fail too
+                self.close()  # the caller skips the file; don't leave it open
+            raise
 
     def emit(self, record: logging.LogRecord) -> None:
         self._failed = False

@@ -476,7 +476,8 @@ class TestCommandLine(unittest.TestCase):
         self.assertEqual(summary["checks"]["availability"], "pass")
 
     def test_a_log_with_unrelated_json_lines_is_still_a_log(self):
-        lines = ['{"not": "history"}', "[1, 2"]
+        # First in the file, so the history check reads it and finds no JSON.
+        lines = ["[1, 2", '{"not": "history"}']
         lines += [line for i in range(5) for line in _poll(100 + 90 * i, 0.5)]
         code, out, _ = _run_main(lines)
         self.assertEqual(code, 0)

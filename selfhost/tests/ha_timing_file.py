@@ -412,12 +412,14 @@ async def test_a_disk_still_full_at_shutdown_doesnt_break_it(
     hass: HomeAssistant, timing_dir, caplog
 ) -> None:
     """A close that fails warns, and the shutdown still detaches everything."""
-    timing = await _start(hass)
-    stream = _FailingStream(timing.handler.stream)
-    timing.handler.stream = stream
-    stream.fail = True
-    logging.getLogger(LIBRARY).debug("lost")
-    await _close(hass)
+    with _Writes() as writes:
+        timing = await _start(hass)
+        writes.wait(1)  # the start marker
+        stream = _FailingStream(timing.handler.stream)
+        timing.handler.stream = stream
+        stream.fail = True
+        logging.getLogger(LIBRARY).debug("lost")
+        await _close(hass)
 
     assert integration.TIMING_FILE_KEY not in hass.data
     assert not any(_ours(name) for name in (LIBRARY, COMPONENT, CLIMATE))
@@ -455,6 +457,39 @@ async def test_a_failing_rollover_warns_once_and_recovers(
     text = _text(timing_dir)
     assert "kept three" in text
     assert "lost" not in text
+
+
+async def test_a_newline_that_cant_be_written_closes_the_file(
+    hass: HomeAssistant, timing_dir, caplog
+) -> None:
+    """A full disk on the newline repair: the file is closed and skipped."""
+    (timing_dir / integration.TIMING_FILE).write_text("partial", encoding="utf-8")
+    closed = []
+    real_close = integration._TimingFileHandler.close
+
+    def close(handler):
+        closed.append(handler)
+        real_close(handler)
+
+    real_open = integration._TimingFileHandler._open
+
+    def failing_open(handler):
+        stream = _FailingStream(real_open(handler))
+        stream.fail = True
+        return stream
+
+    with (
+        patch.object(integration._TimingFileHandler, "close", close),
+        patch.object(integration._TimingFileHandler, "_open", failing_open),
+    ):
+        await integration._async_start_timing_file(hass)
+    assert integration.TIMING_FILE_KEY not in hass.data
+    assert len(closed) == 1
+    assert closed[0].stream is None
+    assert any(
+        "Couldn't open the Honeywell timing file" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 async def test_a_file_that_cant_be_opened_is_skipped(
