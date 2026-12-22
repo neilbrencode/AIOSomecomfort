@@ -290,6 +290,14 @@ class TestRequestJson(LogSecretsTestCase):
         )
         self.assertEqual(await self.client._get_json(self.poll_url("1")), {"ok": 1})
         self.assert_no_marker(*self.cookie_markers(), pathmark)
+        self.assertTrue(
+            any(
+                "GET /portal/Device/CheckDataSession/{id} -> 200 application/json"
+                " (redirected 302 -> 200)" in line
+                for line in self.records.lines
+            ),
+            self.records.lines,
+        )
 
     async def test_unlisted_path_is_not_logged(self):
         """A path outside the known endpoints logs as "<unlisted>", never itself."""
