@@ -375,7 +375,20 @@ class TestLocations(LogSecretsTestCase):
         )
         await self.client.discover()
         device = self.client.get_device(devid)
-        self.records.lines.clear()  # discovery's own lines are not under test here
+        # Discovery polled the device and fetched GetData?deviceID=<id>: no ID in either.
+        self.assert_no_marker(devid, *self.cookie_markers())
+        self.assertTrue(
+            any(
+                "POST /portal/Device/Menu/GetData -> 200 application/json" in line
+                for line in self.records.lines
+            ),
+            self.records.lines,
+        )
+        # A JSON result is still logged as it is.
+        self.assertIn(
+            "DEBUG Refresh data {'success': True, 'latestData': {}}", self.records.lines
+        )
+        self.records.lines.clear()
         with self.assertRaises(UnexpectedResponse) as caught:
             await device.refresh()
         self.assert_no_marker(
