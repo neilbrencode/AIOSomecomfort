@@ -186,7 +186,7 @@ class AIOSomeComfort(object):
         self._update_auth_cookie(resp)
 
         req = _logsafe.safe_path(args[0])
-        summary = _logsafe.describe(method, args[0], resp)
+        summary = _logsafe.describe(method, req, resp)
         _LOG.debug(
             "request json response %s with payload %s", summary, await resp.text()
         )

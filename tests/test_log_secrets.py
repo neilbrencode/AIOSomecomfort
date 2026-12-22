@@ -153,6 +153,41 @@ class TestLoginCookies(LogSecretsTestCase):
         with self.assertRaises(AuthError):
             await self.client.login()
 
+    async def test_cookie_line_for_each_mix(self):
+        """Each mix of cookies has its own line, with no name or value in it."""
+        auth, other1, other2 = _marker(), "c" + _marker(), "c" + _marker()
+        cases = [
+            ({AUTH_COOKIE: auth}, "auth cookie set"),
+            ({AUTH_COOKIE: ""}, "auth cookie empty"),
+            ({other1: auth}, "no auth cookie, 1 other"),
+            (
+                {AUTH_COOKIE: auth, other1: auth, other2: auth},
+                "auth cookie set, 2 others",
+            ),
+            ({other1: auth, other2: auth}, "no auth cookie, 2 others"),
+            ({}, None),
+        ]
+        for jar, expected in cases:
+            with self.subTest(cookies=expected):
+                self.records.lines.clear()
+
+                def reply(request, jar=jar):
+                    resp = web.json_response({})
+                    for name, value in jar.items():
+                        resp.set_cookie(name, value)
+                    return resp
+
+                self.routes[("GET", "/portal/Device/CheckDataSession/1")] = reply
+                await self.client._get_json(
+                    f"{self.base}/portal/Device/CheckDataSession/1"
+                )
+                lines = [l for l in self.records.lines if "Cookies in response" in l]
+                if expected is None:
+                    self.assertEqual(lines, [])
+                else:
+                    self.assertEqual(lines, [f"DEBUG Cookies in response: {expected}"])
+                self.assert_no_marker(auth, other1, other2)
+
 
 class TestRequestJson(LogSecretsTestCase):
     """Request summaries carry fixed values only."""
@@ -256,6 +291,24 @@ class TestRequestJson(LogSecretsTestCase):
         self.assertEqual(await self.client._get_json(self.poll_url("1")), {"ok": 1})
         self.assert_no_marker(*self.cookie_markers(), pathmark)
 
+    async def test_unlisted_path_is_not_logged(self):
+        """A path outside the known endpoints logs as "<unlisted>", never itself."""
+        mark = _marker()
+        path = f"/portal/Device/CheckDataSession/123/{mark}"
+        self.routes[("GET", path)] = lambda r: self._with_cookies(
+            web.Response(text="<html></html>", content_type="text/html")
+        )
+        with self.assertRaises(UnexpectedResponse) as caught:
+            await self.client._get_json(f"{self.base}{path}")
+        self.assert_no_marker(mark, *self.cookie_markers(), extra=str(caught.exception))
+        self.assertIn("<unlisted>", str(caught.exception))
+        self.assertTrue(
+            any(
+                "GET <unlisted> -> 200 text/html" in line for line in self.records.lines
+            ),
+            self.records.lines,
+        )
+
     async def test_content_type_is_bounded(self):
         """An unknown content type logs as "other", never the server's string."""
         typemark = _marker()
@@ -350,6 +403,10 @@ class TestOctetStream(LogSecretsTestCase):
         with self.assertRaises(AttributeError):
             await self.device().refresh()
         self.assert_no_marker(*self.cookie_markers())
+        self.assertIn(
+            "DEBUG Refresh data <response 200 application/octet-stream>",
+            self.records.lines,
+        )
 
     async def test_thermostat_settings_log_no_cookie(self):
         """set_thermostat_settings() still fails on the raw reply, but logs no cookie."""
@@ -357,6 +414,10 @@ class TestOctetStream(LogSecretsTestCase):
         with self.assertRaises(AttributeError):
             await self.client.set_thermostat_settings(1, {"HeatSetpoint": 20})
         self.assert_no_marker(*self.cookie_markers())
+        self.assertIn(
+            "DEBUG Received setting response <response 200 application/octet-stream>",
+            self.records.lines,
+        )
 
     async def test_humidity_setters_log_no_cookie(self):
         """Each humidity setter accepts the raw reply, as before, and logs no cookie."""

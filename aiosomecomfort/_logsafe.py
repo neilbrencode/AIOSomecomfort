@@ -59,9 +59,12 @@ def redirects(resp: aiohttp.ClientResponse) -> str:
     return "redirected " + " -> ".join(statuses)
 
 
-def describe(method: str, url, resp: aiohttp.ClientResponse) -> str:
-    """``GET /portal/Device/CheckDataSession/{id} -> 200 application/json``."""
-    text = f"{method.upper()} {safe_path(url)} -> {resp.status} {_content_type(resp)}"
+def describe(method: str, path: str, resp: aiohttp.ClientResponse) -> str:
+    """``GET /portal/Device/CheckDataSession/{id} -> 200 application/json``.
+
+    ``path`` is the request's ``safe_path()``.
+    """
+    text = f"{method.upper()} {path} -> {resp.status} {_content_type(resp)}"
     if resp.history:
         text += f" ({redirects(resp)})"
     return text
