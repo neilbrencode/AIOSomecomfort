@@ -154,8 +154,8 @@ async def test_cold_start_then_saved_list_then_fallback(
     """Fresh start saves; the next start uses the list; a removed thermostat falls back."""
     integration = await async_get_integration(hass, "honeywell")
     assert not integration.is_built_in
-    assert integration.requirements == ["AIOSomecomfort==0.0.39+buildc"]
-    assert importlib.metadata.version("AIOSomecomfort") == "0.0.39+buildc"
+    assert integration.requirements == ["AIOSomecomfort==0.0.39+builde"]
+    assert importlib.metadata.version("AIOSomecomfort") == "0.0.39+builde"
     assert hasattr(aiosomecomfort.AIOSomeComfort, "get_location_list")
 
     entry = MockConfigEntry(

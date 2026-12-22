@@ -4,6 +4,7 @@ import datetime
 import logging
 import time
 from .exceptions import *
+from . import _logsafe
 
 FAN_MODES = ["auto", "on", "circulate", "follow schedule"]
 SYSTEM_MODES = ["emheat", "heat", "off", "cool", "auto", "auto"]
@@ -63,7 +64,7 @@ class Device(object):
                 f"Rate limit on login: Waiting {self._client.next_login - datetime.datetime.now(datetime.timezone.utc)}"
             )
         data = await self._client.get_thermostat_data(self.deviceid)
-        _LOG.debug("Refresh data %s", data)
+        _LOG.debug("Refresh data %s", _logsafe.loggable(data))
         latest = data.get("latestData") if isinstance(data, dict) else None
         live = (
             isinstance(data, dict)
@@ -435,7 +436,7 @@ class Device(object):
         _LOG.debug("Sending Data: %s", data)
         url = f"{self._client._baseurl}/portal/Device/Menu/Humidifier"
         result = await self._client._post_json(url, json=data)
-        _LOG.debug("Received Humidifier setting response %s", result)
+        _LOG.debug("Received Humidifier setting response %s", _logsafe.loggable(result))
         if result is None or not result.ok:
             raise APIError("API rejected humidity settings")
 
@@ -446,7 +447,7 @@ class Device(object):
         _LOG.debug("Sending Data: %s", data)
         url = f"{self._client._baseurl}/portal/Device/Menu/Humidifier"
         result = await self._client._post_json(url, json=data)
-        _LOG.debug("Received Humidifier setting response %s", result)
+        _LOG.debug("Received Humidifier setting response %s", _logsafe.loggable(result))
         if result is None or not result.ok:
             raise APIError("API rejected humidity settings")
 
@@ -457,7 +458,7 @@ class Device(object):
         _LOG.debug("Sending Data: %s", data)
         url = f"{self._client._baseurl}/portal/Device/Menu/Humidifier"
         result = await self._client._post_json(url, json=data)
-        _LOG.debug("Received Humidifier setting response %s", result)
+        _LOG.debug("Received Humidifier setting response %s", _logsafe.loggable(result))
         if result is None or not result.ok:
             raise APIError("API rejected humidity settings")
 
@@ -472,7 +473,9 @@ class Device(object):
         _LOG.debug("Sending Data: %s", data)
         url = f"{self._client._baseurl}/portal/Device/Menu/Dehumidifier"
         result = await self._client._post_json(url, json=data)
-        _LOG.debug("Received Dehumidifier setting response %s", result)
+        _LOG.debug(
+            "Received Dehumidifier setting response %s", _logsafe.loggable(result)
+        )
         if result is None or not result.ok:
             raise APIError("API rejected humidity settings")
 
@@ -483,7 +486,9 @@ class Device(object):
         _LOG.debug("Sending Data: %s", data)
         url = f"{self._client._baseurl}/portal/Device/Menu/Dehumidifier"
         result = await self._client._post_json(url, json=data)
-        _LOG.debug("Received Dehumidifier setting response %s", result)
+        _LOG.debug(
+            "Received Dehumidifier setting response %s", _logsafe.loggable(result)
+        )
         if result is None or not result.ok:
             raise APIError("API rejected humidity settings")
 
@@ -494,7 +499,9 @@ class Device(object):
         _LOG.debug("Sending Data: %s", data)
         url = f"{self._client._baseurl}/portal/Device/Menu/Dehumidifier"
         result = await self._client._post_json(url, json=data)
-        _LOG.debug("Received Dehumidifier setting response %s", result)
+        _LOG.debug(
+            "Received Dehumidifier setting response %s", _logsafe.loggable(result)
+        )
         if result is None or not result.ok:
             raise APIError("API rejected humidity settings")
 

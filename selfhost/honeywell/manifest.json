@@ -18,7 +18,7 @@
     "somecomfort"
   ],
   "requirements": [
-    "AIOSomecomfort==0.0.39+buildc"
+    "AIOSomecomfort==0.0.39+builde"
   ],
-  "version": "0.0.39+buildd.1"
+  "version": "0.0.39+builde"
 }

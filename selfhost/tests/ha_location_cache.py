@@ -72,7 +72,7 @@ def test_preconditions() -> None:
     for name, expected in OVERLAY_SHA256.items():
         actual = hashlib.sha256((folder / name).read_bytes()).hexdigest()
         assert actual == expected, name
-    assert importlib.metadata.version("AIOSomecomfort") == "0.0.39+buildc"
+    assert importlib.metadata.version("AIOSomecomfort") == "0.0.39+builde"
 
 
 @pytest.fixture(autouse=True)

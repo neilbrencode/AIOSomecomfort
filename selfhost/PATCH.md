@@ -4,8 +4,8 @@
 copied from the `ghcr.io/home-assistant/home-assistant:2026.12.2` image (commit
 6e4fc81 has it unchanged), with these changes:
 
-- `manifest.json` adds `version` (`0.0.39+buildd.1`) and requires
-  `AIOSomecomfort==0.0.39+buildc`, the library build this branch carries.
+- `manifest.json` adds `version` (`0.0.39+builde`) and requires
+  `AIOSomecomfort==0.0.39+builde`, the library build this branch carries.
 - `__init__.py` starts setup from the saved location list (fork issue #4).
 - **Build D** (fork issue #5), a measurement build:
   - `const.py`: `REQUEST_TIMEOUT = 60` and `POLL_INTERVAL = 90`.
@@ -75,7 +75,21 @@ a restart lies inside it. The verdict's rules aren't changed by the runs: a
 restart gap over 6 minutes still fails the gap check, so read the list and
 check each run's start marker against Home Assistant's logbook.
 
+- **Build E** (fork issue #7): build D.1 with the library rebuilt as
+  `0.0.39+builde`, which adds `fix/log-secrets`: no log line formats a cookie,
+  a response object or a redirect's headers any more. The override's files are
+  D.1's apart from the two version strings in `manifest.json`; the timing file
+  and its lines are unchanged.
+
 ## Install, measure and roll back
+
+**Build E:** install the `0.0.39+builde` wheel and copy `honeywell/` as below,
+then restart. Leave `honeywell-timing.log*` in place: the fork #5 measurement
+carries on across this restart. To roll back to D.1, restore the
+`0.0.39+buildc` wheel and the D.1 override (manifest `0.0.39+buildd.1`,
+files matching `selfhost/honeywell` at 8007004), then restart; that brings back
+the cookie and redirect lines this build removes.
+
 
 Install as for build C: copy `honeywell/` to
 `/config/custom_components/honeywell` and restart. The wheel stays
